@@ -13,7 +13,7 @@ from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import qn, nsdecls
 from flask import Blueprint, jsonify, request, render_template, send_file
 from routes.ai import call_ai
-from utils.db import supabase, get_active_inst_id
+from utils.db import supabase, get_active_inst_id, resolve_inst_id, db_execute
 from utils.auth import require_permission
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
@@ -107,24 +107,392 @@ def build_clean_cc_project(inst_id):
     }
 
 
-def get_cc_project(inst_id):
+CC_DOC_HEAVY_KEYS = ("contenido", "bitacora_versiones", "aportes_equipo", "auditorias_ia")
+_STATISTICS_ROW_ID_CACHE = {}
+
+
+class CCStorageError(Exception):
+    """Error de conectividad o tiempo de espera con Supabase en el módulo Cambio de Carácter."""
+    pass
+
+
+def _cc_doc_table_id(inst_id, doc_id):
+    return f"CC_DOC_{inst_id}_{doc_id}"
+
+
+def _cc_archive_table_id(inst_id):
+    return f"CC_ARCHIVE_{inst_id}"
+
+
+def _fetch_statistics_row(table_id):
+    """Lee una fila de statistics con reintentos automáticos. Lanza CCStorageError si Supabase falla."""
+    try:
+        res = db_execute(
+            lambda: supabase.table('statistics').select('id, data_json').eq('table_id', table_id).limit(1).execute(),
+            retries=3,
+            base_delay=0.5,
+            label=f"fetch_{table_id}"
+        )
+        if res.data:
+            row = res.data[0]
+            _STATISTICS_ROW_ID_CACHE[table_id] = row.get('id')
+            raw = row.get('data_json') or ""
+            return row.get('id'), (json.loads(raw) if raw else None), raw
+        return None, None, ""
+    except Exception as e:
+        print(f"[CC] Error fetch {table_id}: {e}")
+        raise CCStorageError(f"Error de conexión con Supabase al consultar {table_id}: {e}")
+
+
+def _upsert_statistics_row(table_id, inst_id, payload_dict):
+    """Inserta o actualiza una fila de statistics con reintentos automáticos y caché de row_id."""
+    data_json = json.dumps(payload_dict, ensure_ascii=False)
+    cached_id = _STATISTICS_ROW_ID_CACHE.get(table_id)
+    try:
+        if cached_id is not None:
+            upd = db_execute(
+                lambda: supabase.table('statistics').update({'data_json': data_json}).eq('id', cached_id).execute(),
+                retries=3,
+                base_delay=0.6,
+                label=f"update_id_{table_id}"
+            )
+            if upd.data:
+                return True
+            _STATISTICS_ROW_ID_CACHE.pop(table_id, None)
+
+        check = db_execute(
+            lambda: supabase.table('statistics').select('id').eq('table_id', table_id).limit(1).execute(),
+            retries=3,
+            base_delay=0.5,
+            label=f"check_{table_id}"
+        )
+        if check.data:
+            row_id = check.data[0]['id']
+            _STATISTICS_ROW_ID_CACHE[table_id] = row_id
+            db_execute(
+                lambda: supabase.table('statistics').update({'data_json': data_json}).eq('id', row_id).execute(),
+                retries=3,
+                base_delay=0.6,
+                label=f"update_{table_id}"
+            )
+        else:
+            ins = db_execute(
+                lambda: supabase.table('statistics').insert({
+                    'table_id': table_id,
+                    'inst_id': int(inst_id),
+                    'data_json': data_json
+                }).execute(),
+                retries=3,
+                base_delay=0.6,
+                label=f"insert_{table_id}"
+            )
+            if ins.data:
+                _STATISTICS_ROW_ID_CACHE[table_id] = ins.data[0].get('id')
+        return True
+    except Exception as e:
+        print(f"[CC] Error save {table_id}: {e}")
+        raise CCStorageError(f"Error de conexión con Supabase al guardar {table_id}: {e}")
+
+
+def _delete_statistics_row(table_id):
+    """Elimina una fila particionada de statistics si existe."""
+    try:
+        _STATISTICS_ROW_ID_CACHE.pop(table_id, None)
+        db_execute(
+            lambda: supabase.table('statistics').delete().eq('table_id', table_id).execute(),
+            retries=2,
+            base_delay=0.5,
+            label=f"delete_{table_id}"
+        )
+    except Exception as e:
+        print(f"[CC] Warning delete {table_id}: {e}")
+
+
+def _summarize_doc_audit(auditorias_ia):
+    if not isinstance(auditorias_ia, list) or len(auditorias_ia) == 0:
+        return None
+    top = auditorias_ia[0]
+    if not isinstance(top, dict):
+        return None
+    return {
+        "puntaje_cumplimiento": top.get("puntaje_cumplimiento", 0),
+        "nivel_concepto": top.get("nivel_concepto", "Evaluado"),
+        "fecha": top.get("fecha", ""),
+        "requisito_id": top.get("requisito_id", ""),
+        "version_evaluada": top.get("version_evaluada", "")
+    }
+
+
+def _compact_version_snapshots(bitacora, max_full_snapshots=12):
+    """Mantiene completos los últimos snapshots y evita crecimiento ilimitado del JSON por documento."""
+    if not isinstance(bitacora, list):
+        return []
+    compacted = []
+    for idx, entry in enumerate(bitacora):
+        if not isinstance(entry, dict):
+            continue
+        ec = dict(entry)
+        if idx >= max_full_snapshots and ec.get("contenido_snapshot"):
+            # Conservar trazabilidad y enlace a Storage sin repetir cientos de KB en versiones muy antiguas
+            ec["contenido_snapshot"] = ec["contenido_snapshot"][:2000] + "\n\n[... Versión histórica archivada en Supabase Storage ...]"
+        compacted.append(ec)
+    return compacted
+
+
+def strip_doc_to_meta(doc_item):
+    """Devuelve la versión liviana de metadatos de un documento para almacenar en CC_PROJ_{inst_id}."""
+    if not isinstance(doc_item, dict):
+        return {}
+    meta = {k: v for k, v in doc_item.items() if k not in CC_DOC_HEAVY_KEYS}
+    bv = doc_item.get("bitacora_versiones")
+    ap = doc_item.get("aportes_equipo")
+    au = doc_item.get("auditorias_ia")
+
+    if isinstance(bv, list):
+        meta["versiones_count"] = max(len(bv), 1)
+    else:
+        meta["versiones_count"] = int(meta.get("versiones_count") or 1)
+
+    if isinstance(ap, list):
+        meta["aportes_count"] = len(ap)
+    else:
+        meta["aportes_count"] = int(meta.get("aportes_count") or 0)
+
+    if isinstance(au, list) and len(au) > 0:
+        meta["latest_audit_summary"] = _summarize_doc_audit(au)
+        meta["ultimo_puntaje_ia"] = meta["latest_audit_summary"]["puntaje_cumplimiento"]
+    elif "latest_audit_summary" not in meta:
+        meta["latest_audit_summary"] = None
+
+    meta["_external"] = True
+    return meta
+
+
+def _has_heavy_doc_fields(doc_item):
+    if not isinstance(doc_item, dict):
+        return False
+    return any(k in doc_item for k in CC_DOC_HEAVY_KEYS)
+
+
+def _normalize_doc_fields(item, idx_h=0):
+    """Asegura campos estructurales y autoría institucional en un documento."""
+    if "codigo_doc" not in item or not item["codigo_doc"]:
+        prod_prefix = (item.get("producto") or "DOC").split()[0][:4].upper()
+        item["codigo_doc"] = f"DOC-{prod_prefix}-{idx_h + 1:02d}"
+    if "categoria" not in item or not item["categoria"]:
+        t_low = (item.get("titulo") or "").lower()
+        item["categoria"] = (
+            "Políticas y Modelos" if ("modelo" in t_low or "política" in t_low)
+            else ("Reglamentos y Estatutos" if ("estatuto" in t_low or "reglamento" in t_low) else "Diagnósticos y Estudios")
+        )
+    if "requisito_id" not in item:
+        item["requisito_id"] = "req_17" if "pedag" in (item.get("titulo") or "").lower() else "req_1"
+    if "fase" not in item or not item["fase"]:
+        item["fase"] = "Fase III: Escenario y diseño"
+    if "version_actual" not in item or not item["version_actual"]:
+        item["version_actual"] = "v1.0"
+    if "estado_editorial" not in item or not item["estado_editorial"]:
+        item["estado_editorial"] = "En Construcción"
+    if "cargo_dependencia" not in item or not item["cargo_dependencia"]:
+        item["cargo_dependencia"] = item.get("frente") or "Equipo Institucional"
+    if "rol_skel" not in item or not item["rol_skel"]:
+        item["rol_skel"] = "lider"
+
+    f_name = item.get("frente") or "General"
+    l_name = item.get("autor") or ""
+    item["autor"] = sanitize_institutional_human_authorship(item.get("autor", ""), f_name, l_name)
+    if not item["autor"]:
+        item["autor"] = f"{f_name} · Equipo Técnico Institucional"
+
+    if "equipo_documento" not in item or not isinstance(item["equipo_documento"], list):
+        init_autor = item.get("autor", "")
+        init_dep = item.get("cargo_dependencia", item.get("frente", "Equipo Institucional"))
+        if init_autor and "IA" not in init_autor:
+            item["equipo_documento"] = [{
+                "id": f"tm_{idx_h}_0",
+                "nombre": init_autor,
+                "dependencia": init_dep,
+                "rol": "Líder / Co-Autor",
+                "fecha": item.get("fecha", datetime.datetime.now().isoformat())
+            }]
+        else:
+            item["equipo_documento"] = []
+    else:
+        norm_eq = []
+        for idx_m, m_val in enumerate(item["equipo_documento"]):
+            if isinstance(m_val, dict):
+                norm_eq.append(m_val)
+            elif isinstance(m_val, str) and m_val.strip():
+                norm_eq.append({
+                    "id": f"tm_{idx_h}_{idx_m}",
+                    "nombre": m_val.strip(),
+                    "dependencia": item.get("cargo_dependencia") or item.get("frente") or "Equipo Institucional",
+                    "rol": "Co-Autor / Integrante",
+                    "fecha": item.get("fecha", datetime.datetime.now().isoformat())
+                })
+        item["equipo_documento"] = norm_eq
+
+    if _has_heavy_doc_fields(item):
+        if "bitacora_versiones" not in item or not isinstance(item["bitacora_versiones"], list) or len(item["bitacora_versiones"]) == 0:
+            item["bitacora_versiones"] = [{
+                "version": item.get("version_actual", "v1.0"),
+                "fecha": item.get("fecha", datetime.datetime.now().isoformat()),
+                "autor": item.get("autor", "Equipo Institucional"),
+                "cargo_dependencia": item.get("cargo_dependencia", item.get("frente", "Equipo Institucional")),
+                "rol_skel": item.get("rol_skel", "lider"),
+                "fase": item.get("fase", "Fase I: Alineación y levantamiento"),
+                "tipo_actuacion": "Documento Técnico Base para Co-Creación",
+                "resumen_cambio": f"Creación inicial del documento: {item.get('titulo', 'Documento Institucional')}",
+                "contenido_snapshot": item.get("contenido", "")
+            }]
+        if "aportes_equipo" not in item or not isinstance(item["aportes_equipo"], list):
+            item["aportes_equipo"] = []
+        if "auditorias_ia" not in item or not isinstance(item["auditorias_ia"], list):
+            item["auditorias_ia"] = []
+        if item.get("contenido"):
+            item["contenido"] = sanitize_doc_markdown_text(item["contenido"])
+    return item
+
+
+def save_cc_doc(inst_id, doc_full):
+    """Guarda los campos pesados de un documento en su propia fila CC_DOC_{inst_id}_{doc_id} y retorna su metadato liviano."""
+    doc_id = doc_full.get("id")
+    if not doc_id:
+        raise ValueError("El documento requiere un id válido para persistir.")
+    heavy_payload = {
+        "id": doc_id,
+        "contenido": doc_full.get("contenido", ""),
+        "bitacora_versiones": _compact_version_snapshots(doc_full.get("bitacora_versiones") or []),
+        "aportes_equipo": doc_full.get("aportes_equipo") or [],
+        "auditorias_ia": doc_full.get("auditorias_ia") or [],
+        "updated_at": datetime.datetime.now().isoformat()
+    }
+    _upsert_statistics_row(_cc_doc_table_id(inst_id, doc_id), inst_id, heavy_payload)
+    doc_full["bitacora_versiones"] = heavy_payload["bitacora_versiones"]
+    return strip_doc_to_meta(doc_full)
+
+
+def get_cc_doc(inst_id, doc_id, meta_doc=None):
+    """Carga un documento completo fusionando sus metadatos con la fila CC_DOC_{inst_id}_{doc_id}."""
+    base = dict(meta_doc) if isinstance(meta_doc, dict) else {"id": doc_id}
+    # Si todavía tuviera contenido embebido (pre-migración) y no está marcado como externo, devolverlo directo
+    if not base.get("_external") and "contenido" in base and isinstance(base.get("bitacora_versiones"), list):
+        return base
+
+    _, heavy, _ = _fetch_statistics_row(_cc_doc_table_id(inst_id, doc_id))
+    if isinstance(heavy, dict):
+        for k in CC_DOC_HEAVY_KEYS:
+            if k in heavy:
+                base[k] = heavy[k]
+    base.setdefault("contenido", "")
+    base.setdefault("bitacora_versiones", [])
+    base.setdefault("aportes_equipo", [])
+    base.setdefault("auditorias_ia", [])
+    base["_loaded"] = True
+    return base
+
+
+def delete_cc_doc(inst_id, doc_id):
+    if doc_id:
+        _delete_statistics_row(_cc_doc_table_id(inst_id, doc_id))
+
+
+def get_cc_archive(inst_id):
+    """Carga la bóveda oculta de eliminaciones y bitácora desde CC_ARCHIVE_{inst_id}."""
+    _, data, _ = _fetch_statistics_row(_cc_archive_table_id(inst_id))
+    if isinstance(data, dict):
+        return {
+            "hidden_deleted_archive": data.get("hidden_deleted_archive") if isinstance(data.get("hidden_deleted_archive"), list) else [],
+            "deletion_audit_log": data.get("deletion_audit_log") if isinstance(data.get("deletion_audit_log"), list) else []
+        }
+    return {"hidden_deleted_archive": [], "deletion_audit_log": []}
+
+
+def save_cc_archive(inst_id, archive_data):
+    """Guarda la bóveda oculta en su fila dedicada CC_ARCHIVE_{inst_id}."""
+    payload = {
+        "hidden_deleted_archive": archive_data.get("hidden_deleted_archive") or [],
+        "deletion_audit_log": archive_data.get("deletion_audit_log") or [],
+        "updated_at": datetime.datetime.now().isoformat()
+    }
+    _upsert_statistics_row(_cc_archive_table_id(inst_id), inst_id, payload)
+    return True
+
+
+def migrate_cc_project_sharding(inst_id, project):
+    """Migra de forma segura documentos pesados y archivo oculto fuera de CC_PROJ_{inst_id} para reducir >90% el peso."""
+    migrated_docs = 0
+    migrated_archive = False
+
+    # 1. Migrar bóveda oculta si existía embebida en CC_PROJ
+    emb_arch = project.get("hidden_deleted_archive") or []
+    emb_log = project.get("deletion_audit_log") or []
+    if emb_arch or emb_log:
+        existing_arch = get_cc_archive(inst_id)
+        seen_arch_ids = {a.get("archive_id") for a in existing_arch["hidden_deleted_archive"] if isinstance(a, dict)}
+        for a in emb_arch:
+            if isinstance(a, dict) and a.get("archive_id") not in seen_arch_ids:
+                existing_arch["hidden_deleted_archive"].append(a)
+        seen_log_ids = {l.get("log_id") for l in existing_arch["deletion_audit_log"] if isinstance(l, dict)}
+        for l in emb_log:
+            if isinstance(l, dict) and l.get("log_id") not in seen_log_ids:
+                existing_arch["deletion_audit_log"].append(l)
+        save_cc_archive(inst_id, existing_arch)
+        project["hidden_deleted_count"] = len(existing_arch["hidden_deleted_archive"])
+        project["hidden_deleted_archive"] = []
+        project["deletion_audit_log"] = []
+        migrated_archive = True
+
+    # 2. Migrar cada documento pesado a CC_DOC_{inst_id}_{doc_id}
+    new_history_meta = []
+    linked_prod_codes = set()
+    for idx_h, item in enumerate(project.get("ai_history") or []):
+        if not isinstance(item, dict):
+            continue
+        _normalize_doc_fields(item, idx_h)
+        if item.get("producto"):
+            linked_prod_codes.add(str(item["producto"]).split()[0].upper())
+        if _has_heavy_doc_fields(item):
+            meta = save_cc_doc(inst_id, item)
+            new_history_meta.append(meta)
+            migrated_docs += 1
+        else:
+            new_history_meta.append(strip_doc_to_meta(item))
+    project["ai_history"] = new_history_meta
+
+    # 3. Evitar duplicación pesada de texto en productos[*].documento_contenido si ya vive en ai_history
+    for p_item in (project.get("productos") or []):
+        if isinstance(p_item, dict):
+            p_code = str(p_item.get("codigo") or "").upper()
+            if p_code in linked_prod_codes and len(str(p_item.get("documento_contenido") or "")) > 500:
+                p_item["documento_contenido"] = ""
+
+    if migrated_docs > 0 or migrated_archive:
+        project["_sharded_v2"] = True
+        save_cc_project(inst_id, project)
+        print(f"[CC Sharding] Inst {inst_id}: migrados {migrated_docs} docs y archivo_oculto={migrated_archive}.")
+    return migrated_docs, migrated_archive
+
+
+def get_cc_project(inst_id, strict=True):
+    """Carga el maestro liviano CC_PROJ_{inst_id}.
+    Si strict=True (por defecto), un fallo de red con Supabase lanza CCStorageError en vez de devolver
+    un proyecto vacío que pudiera sobrescribir datos reales."""
     table_id = f"CC_PROJ_{inst_id}"
     project = None
-    raw_db_json = ""
     try:
-        res = supabase.table('statistics').select('data_json').eq('table_id', table_id).execute()
-        if res.data:
-            raw_db_json = res.data[0].get('data_json') or ""
-            project = json.loads(raw_db_json)
-    except Exception as e:
-        print(f"[CC] Error fetch: {e}")
+        _, project, _ = _fetch_statistics_row(table_id)
+    except CCStorageError:
+        if strict:
+            raise
+        project = None
 
     defaults = load_defaults()
 
     if not project:
         project = build_clean_cc_project(inst_id)
+        project["_sharded_v2"] = True
     else:
-        # Merge missing structural sections
         for key in ["fases", "quincenas", "frentes", "productos", "riesgos"]:
             if key not in project or not project[key]:
                 project[key] = defaults.get(key, [])
@@ -138,17 +506,12 @@ def get_cc_project(inst_id):
                     "notes": "",
                     "evidences": [],
                     "preguntas_6": {
-                        "existe": False,
-                        "vigente": False,
-                        "aprobado": False,
-                        "pertinente": False,
-                        "aplica": False,
-                        "evidencia": False
+                        "existe": False, "vigente": False, "aprobado": False,
+                        "pertinente": False, "aplica": False, "evidencia": False
                     }
                 } for req in REQUISITOS
             }
         else:
-            # Ensure all requirements have the 6 questions structure
             for req in REQUISITOS:
                 rid = req["id"]
                 if rid not in project["requisitos"]:
@@ -157,22 +520,14 @@ def get_cc_project(inst_id):
                         "notes": "",
                         "evidences": [],
                         "preguntas_6": {
-                            "existe": False,
-                            "vigente": False,
-                            "aprobado": False,
-                            "pertinente": False,
-                            "aplica": False,
-                            "evidencia": False
+                            "existe": False, "vigente": False, "aprobado": False,
+                            "pertinente": False, "aplica": False, "evidencia": False
                         }
                     }
                 elif "preguntas_6" not in project["requisitos"][rid]:
                     project["requisitos"][rid]["preguntas_6"] = {
-                        "existe": False,
-                        "vigente": False,
-                        "aprobado": False,
-                        "pertinente": False,
-                        "aplica": False,
-                        "evidencia": False
+                        "existe": False, "vigente": False, "aprobado": False,
+                        "pertinente": False, "aplica": False, "evidencia": False
                     }
 
         if "ai_history" not in project or project["ai_history"] is None:
@@ -182,129 +537,22 @@ def get_cc_project(inst_id):
         if "deletion_audit_log" not in project or not isinstance(project.get("deletion_audit_log"), list):
             project["deletion_audit_log"] = []
 
-    # Ensure every item in ai_history has collaborative & traceability fields
-    for idx_h, item in enumerate(project.get("ai_history", [])):
-        if "codigo_doc" not in item or not item["codigo_doc"]:
-            prod_prefix = (item.get("producto") or "DOC").split()[0][:4].upper()
-            item["codigo_doc"] = f"DOC-{prod_prefix}-{idx_h + 1:02d}"
-        if "categoria" not in item or not item["categoria"]:
-            item["categoria"] = "Políticas y Modelos" if "modelo" in item.get("titulo", "").lower() or "política" in item.get("titulo", "").lower() else (
-                "Reglamentos y Estatutos" if "estatuto" in item.get("titulo", "").lower() or "reglamento" in item.get("titulo", "").lower() else "Diagnósticos y Estudios"
-            )
-        if "requisito_id" not in item:
-            item["requisito_id"] = "req_17" if "pedag" in item.get("titulo", "").lower() else "req_1"
-        if "fase" not in item or not item["fase"]:
-            item["fase"] = "Fase III: Escenario y diseño"
-        if "version_actual" not in item or not item["version_actual"]:
-            item["version_actual"] = "v1.0"
-        if "estado_editorial" not in item or not item["estado_editorial"]:
-            item["estado_editorial"] = "En Construcción"
-        if "cargo_dependencia" not in item or not item["cargo_dependencia"]:
-            item["cargo_dependencia"] = item.get("frente") or "Equipo Institucional"
-        if "rol_skel" not in item or not item["rol_skel"]:
-            item["rol_skel"] = "lider"
-        if "bitacora_versiones" not in item or not isinstance(item["bitacora_versiones"], list) or len(item["bitacora_versiones"]) == 0:
-            item["bitacora_versiones"] = [
-                {
-                    "version": item.get("version_actual", "v1.0"),
-                    "fecha": item.get("fecha", datetime.datetime.now().isoformat()),
-                    "autor": item.get("autor", "Equipo Institucional"),
-                    "cargo_dependencia": item.get("cargo_dependencia", item.get("frente", "Equipo Institucional")),
-                    "rol_skel": item.get("rol_skel", "lider"),
-                    "fase": item.get("fase", "Fase I: Alineación y levantamiento"),
-                    "tipo_actuacion": "Generación Asistida por IA" if "IA" in item.get("autor", "") else "Redacción Inicial",
-                    "resumen_cambio": f"Creación inicial del documento: {item.get('titulo', 'Documento Institucional')}",
-                    "contenido_snapshot": item.get("contenido", "")
-                }
-            ]
-        if "aportes_equipo" not in item or not isinstance(item["aportes_equipo"], list):
-            item["aportes_equipo"] = []
-        if "auditorias_ia" not in item or not isinstance(item["auditorias_ia"], list):
-            item["auditorias_ia"] = []
-        if "equipo_documento" not in item or not isinstance(item["equipo_documento"], list):
-            init_autor = item.get("autor", "")
-            init_dep = item.get("cargo_dependencia", item.get("frente", "Equipo Institucional"))
-            if init_autor and "IA" not in init_autor:
-                item["equipo_documento"] = [
-                    {
-                        "id": f"tm_{idx_h}_0",
-                        "nombre": init_autor,
-                        "dependencia": init_dep,
-                        "rol": "Líder / Co-Autor",
-                        "fecha": item.get("fecha", datetime.datetime.now().isoformat())
-                    }
-                ]
-            else:
-                item["equipo_documento"] = []
-        else:
-            norm_eq = []
-            for idx_m, m_val in enumerate(item["equipo_documento"]):
-                if isinstance(m_val, dict):
-                    norm_eq.append(m_val)
-                elif isinstance(m_val, str) and m_val.strip():
-                    norm_eq.append({
-                        "id": f"tm_{idx_h}_{idx_m}",
-                        "nombre": m_val.strip(),
-                        "dependencia": item.get("cargo_dependencia") or item.get("frente") or "Equipo Institucional",
-                        "rol": "Co-Autor / Integrante",
-                        "fecha": item.get("fecha", datetime.datetime.now().isoformat())
-                    })
-            item["equipo_documento"] = norm_eq
-        # Garantizar que contenido, snapshots y auditorías estén limpios y alineados al Estatuto de INTENALCO (Consejo Directivo)
-        f_name = item.get("frente") or "General"
-        l_name = item.get("autor") or ""
-        item["autor"] = sanitize_institutional_human_authorship(item.get("autor", ""), f_name, l_name)
-        if not item["autor"]:
-            item["autor"] = f"{f_name} · Equipo Técnico Institucional"
+        # Migración automática si todavía hay documentos pesados o archivo oculto embebido en CC_PROJ
+        needs_sharding = (
+            any(_has_heavy_doc_fields(it) for it in project["ai_history"])
+            or len(project["hidden_deleted_archive"]) > 0
+            or len(project["deletion_audit_log"]) > 0
+        )
+        if needs_sharding:
+            try:
+                migrate_cc_project_sharding(inst_id, project)
+            except Exception as mig_e:
+                print(f"[CC Sharding Warning] No se pudo completar migración automática: {mig_e}")
 
-        for v_item in (item.get("bitacora_versiones") or []):
-            if isinstance(v_item, dict):
-                v_item["autor"] = sanitize_institutional_human_authorship(v_item.get("autor", ""), f_name, l_name)
-                if not v_item.get("autor"):
-                    v_item["autor"] = item["autor"]
-                v_item["tipo_actuacion"] = sanitize_institutional_human_authorship(v_item.get("tipo_actuacion", ""), f_name, l_name)
-                if "IA" in v_item.get("tipo_actuacion", "") or not v_item.get("tipo_actuacion"):
-                    v_item["tipo_actuacion"] = "Documento Técnico Base para Co-Creación"
-                v_item["resumen_cambio"] = sanitize_institutional_human_authorship(v_item.get("resumen_cambio", ""), f_name, l_name)
-                if v_item.get("contenido_snapshot"):
-                    v_item["contenido_snapshot"] = sanitize_doc_markdown_text(v_item["contenido_snapshot"])
-
-        for ap_item in (item.get("aportes_equipo") or []):
-            if isinstance(ap_item, dict):
-                ap_item["autor"] = sanitize_institutional_human_authorship(ap_item.get("autor", ""), f_name, l_name)
-                ap_item["comentario"] = sanitize_institutional_human_authorship(ap_item.get("comentario", ""), f_name, l_name)
-
-        if item.get("contenido"):
-            item["contenido"] = sanitize_doc_markdown_text(item["contenido"])
-        for aud_item in (item.get("auditorias_ia") or []):
-            if isinstance(aud_item, dict):
-                if isinstance(aud_item.get("fortalezas"), list):
-                    aud_item["fortalezas"] = [sanitize_institutional_human_authorship(normalize_intenalco_statute_terms(str(f)), f_name, l_name) for f in aud_item["fortalezas"]]
-                if isinstance(aud_item.get("aspectos_por_mejorar"), list):
-                    aud_item["aspectos_por_mejorar"] = [sanitize_institutional_human_authorship(normalize_intenalco_statute_terms(str(a)), f_name, l_name) for a in aud_item["aspectos_por_mejorar"]]
-                if aud_item.get("dictamen_markdown"):
-                    aud_item["dictamen_markdown"] = sanitize_institutional_human_authorship(normalize_intenalco_statute_terms(aud_item["dictamen_markdown"]), f_name, l_name)
-                if aud_item.get("texto_sugerido"):
-                    aud_item["texto_sugerido"] = sanitize_institutional_human_authorship(normalize_intenalco_statute_terms(aud_item["texto_sugerido"]), f_name, l_name)
-
-    for b_item in (project.get("brechas") or []):
-        if isinstance(b_item, dict):
-            for k_b in ("descripcion", "evidencia_faltante", "solucion_redactada"):
-                if b_item.get(k_b):
-                    b_item[k_b] = normalize_intenalco_statute_terms(b_item[k_b])
-
-    for p_item in (project.get("productos") or []):
-        if isinstance(p_item, dict) and p_item.get("documento_contenido"):
-            p_item["documento_contenido"] = normalize_intenalco_statute_terms(p_item["documento_contenido"])
-
-    if project.get("ai_gap_analysis"):
-        project["ai_gap_analysis"] = normalize_intenalco_statute_terms(project["ai_gap_analysis"])
-
-    if raw_db_json and "consejo superior" in raw_db_json.lower():
-        try:
-            save_cc_project(inst_id, project)
-        except Exception as norm_e:
-            print(f"[CC] Auto-save statute normalization warning: {norm_e}")
+        # Normalización rápida de metadatos livianos (sin regex pesados sobre texto completo)
+        for idx_h, item in enumerate(project.get("ai_history", [])):
+            if isinstance(item, dict) and not item.get("_external"):
+                _normalize_doc_fields(item, idx_h)
 
     return project
 
@@ -487,71 +735,120 @@ def merge_team_members_into_doc(doc_item, members_list, default_rol="Co-Autor / 
             existing_names.add(nombre.lower())
 
 def save_cc_project(inst_id, data):
+    """Guarda el maestro liviano CC_PROJ_{inst_id} garantizando que nunca se re-embeban campos pesados."""
     table_id = f"CC_PROJ_{inst_id}"
-    data["updated_at"] = datetime.datetime.now().isoformat()
-    data_json = json.dumps(data, ensure_ascii=False)
+    payload = dict(data)
+    payload["updated_at"] = datetime.datetime.now().isoformat()
+    payload["_sharded_v2"] = True
+
+    # Garantizar que ai_history en CC_PROJ solo contenga metadatos livianos
+    if isinstance(payload.get("ai_history"), list):
+        payload["ai_history"] = [
+            strip_doc_to_meta(d) for d in payload["ai_history"] if isinstance(d, dict)
+        ]
+
+    # Nunca re-embeber la bóveda de eliminados dentro del maestro CC_PROJ
+    payload["hidden_deleted_archive"] = []
+    payload["deletion_audit_log"] = []
+
     try:
-        check = supabase.table('statistics').select('id').eq('table_id', table_id).execute()
-        if check.data:
-            supabase.table('statistics').update({'data_json': data_json}).eq('table_id', table_id).execute()
-        else:
-            supabase.table('statistics').insert({
-                'table_id': table_id,
-                'inst_id': inst_id,
-                'data_json': data_json
-            }).execute()
-        return True
-    except Exception as e:
+        return _upsert_statistics_row(table_id, inst_id, payload)
+    except CCStorageError as e:
         print(f"[CC] Error save: {e}")
         return False
 
 @cambio_caracter_bp.route('/cambio_caracter', methods=['GET'])
 @cambio_caracter_bp.route('/cambio_caracter.html', methods=['GET'])
 def render_cambio_caracter():
-    inst_id = get_active_inst_id()
+    inst_id = resolve_inst_id(request.args.get('inst_id'))
     return render_template('cambio_caracter.html', inst_id=inst_id, requisitos=REQUISITOS)
 
 @cambio_caracter_bp.route('/api/cambio_caracter/data', methods=['GET', 'POST'])
 def api_cambio_caracter_data():
-    inst_id = request.args.get('inst_id', get_active_inst_id(), type=int)
-    
+    inst_id = resolve_inst_id(request.args.get('inst_id'))
+
     if request.method == 'POST':
         data = request.json or {}
         try:
-            existing = get_cc_project(inst_id)
+            existing = get_cc_project(inst_id, strict=True)
+            archive_data = get_cc_archive(inst_id)
             archived_doc_ids = {
-                a.get("item_id") for a in (existing.get("hidden_deleted_archive") or [])
+                a.get("item_id") for a in (archive_data.get("hidden_deleted_archive") or [])
                 if isinstance(a, dict) and a.get("item_id")
             }
-            for a in (existing.get("hidden_deleted_archive") or []):
+            for a in (archive_data.get("hidden_deleted_archive") or []):
                 if isinstance(a, dict):
                     for l_doc in (a.get("linked_docs_snapshots") or []):
                         if isinstance(l_doc, dict) and l_doc.get("id"):
                             archived_doc_ids.add(l_doc.get("id"))
-            # Protección multi-usuario: preservar documentos en ai_history creados en paralelo o por IA (excepto los archivados en copia oculta)
+
+            # Protección multi-usuario: preservar metadatos en ai_history creados en paralelo y despojar campos pesados
             if isinstance(existing.get("ai_history"), list) and isinstance(data.get("ai_history"), list):
-                incoming_by_id = {d.get("id"): d for d in data["ai_history"] if isinstance(d, dict) and d.get("id")}
-                merged_history = [d for d in data["ai_history"] if isinstance(d, dict) and d.get("id") not in archived_doc_ids]
+                existing_by_id = {d.get("id"): d for d in existing["ai_history"] if isinstance(d, dict) and d.get("id")}
+                incoming_by_id = {}
+                merged_history = []
+                for d in data["ai_history"]:
+                    if not isinstance(d, dict) or not d.get("id") or d.get("id") in archived_doc_ids:
+                        continue
+                    did = d.get("id")
+                    incoming_by_id[did] = d
+                    meta_clean = strip_doc_to_meta(d)
+                    # Preservar conteos/resumen del servidor si el cliente no tenía el doc cargado completo
+                    prev_meta = existing_by_id.get(did)
+                    if prev_meta and not d.get("_loaded"):
+                        meta_clean["versiones_count"] = prev_meta.get("versiones_count", meta_clean.get("versiones_count", 1))
+                        meta_clean["aportes_count"] = prev_meta.get("aportes_count", meta_clean.get("aportes_count", 0))
+                        if prev_meta.get("latest_audit_summary") and not meta_clean.get("latest_audit_summary"):
+                            meta_clean["latest_audit_summary"] = prev_meta.get("latest_audit_summary")
+                    merged_history.append(meta_clean)
                 for ex_doc in existing["ai_history"]:
                     ex_id = ex_doc.get("id")
                     if ex_id and ex_id not in incoming_by_id and ex_id not in archived_doc_ids:
-                        merged_history.insert(0, ex_doc)
+                        merged_history.insert(0, strip_doc_to_meta(ex_doc))
                 data["ai_history"] = merged_history
-            # Preservar siempre las copias ocultas y la bitácora de auditoría de eliminaciones desde servidor
-            data["hidden_deleted_archive"] = existing.get("hidden_deleted_archive", [])
-            data["deletion_audit_log"] = existing.get("deletion_audit_log", [])
-            data.pop("hidden_deleted_count", None)
+
+            data["hidden_deleted_count"] = len(archive_data.get("hidden_deleted_archive") or [])
+            data["hidden_deleted_archive"] = []
+            data["deletion_audit_log"] = []
+            if "acta_consecutivo" not in data and existing.get("acta_consecutivo"):
+                data["acta_consecutivo"] = existing["acta_consecutivo"]
+            if "acta_logo_data" not in data and existing.get("acta_logo_data"):
+                data["acta_logo_data"] = existing["acta_logo_data"]
+        except CCStorageError as db_e:
+            return jsonify({"status": "error", "message": f"Conexión temporalmente lenta con Supabase. Intenta nuevamente en unos segundos. ({db_e})"}), 503
         except Exception as merge_e:
             print(f"[CC] Merge warning: {merge_e}")
+
         if save_cc_project(inst_id, data):
             return jsonify({"status": "success"})
-        return jsonify({"status": "error", "message": "Error saving data"}), 500
-        
-    project = get_cc_project(inst_id)
-    # Las copias ocultas y la bitácora de eliminaciones solo se entregan al Administrador vía endpoint dedicado
+        return jsonify({"status": "error", "message": "No se pudo guardar en Supabase. Intenta nuevamente."}), 503
+
+    try:
+        project = get_cc_project(inst_id, strict=True)
+    except CCStorageError as db_e:
+        return jsonify({"status": "error", "message": f"Error de conexión con Supabase. Reintenta en unos segundos. ({db_e})"}), 503
+
     public_project = {k: v for k, v in project.items() if k not in ("hidden_deleted_archive", "deletion_audit_log")}
-    public_project["hidden_deleted_count"] = len(project.get("hidden_deleted_archive") or [])
+    public_project["hidden_deleted_count"] = int(project.get("hidden_deleted_count") or 0)
     return jsonify({"status": "success", "data": public_project})
+
+
+@cambio_caracter_bp.route('/api/cambio_caracter/doc/<doc_id>', methods=['GET'])
+def api_cc_get_doc(doc_id):
+    """Carga bajo demanda el contenido completo, historial de versiones, aportes y auditorías de un solo documento."""
+    try:
+        inst_id = resolve_inst_id(request.args.get('inst_id'))
+        project = get_cc_project(inst_id, strict=True)
+        meta_doc = next((d for d in (project.get("ai_history") or []) if d.get("id") == doc_id), None)
+        if not meta_doc:
+            return jsonify({"status": "error", "message": "Documento no encontrado en el expediente."}), 404
+        full_doc = get_cc_doc(inst_id, doc_id, meta_doc=meta_doc)
+        return jsonify({"status": "success", "doc": full_doc})
+    except CCStorageError as db_e:
+        return jsonify({"status": "error", "message": f"Error de conexión con Supabase al cargar el documento: {db_e}"}), 503
+    except Exception as e:
+        print(f"[CC Get Doc] Error: {e}")
+        return jsonify({"status": "error", "message": str(e)}), 500
 
 
 def _resolve_cc_admin_user(user_email, user_id):
@@ -559,11 +856,19 @@ def _resolve_cc_admin_user(user_email, user_id):
     try:
         user_rec = None
         if user_email:
-            res = supabase.table('users').select("id, email, name, role").ilike("email", str(user_email).strip()).execute()
+            res = db_execute(
+                lambda: supabase.table('users').select("id, email, name, role").ilike("email", str(user_email).strip()).execute(),
+                retries=2,
+                label="resolve_cc_admin_email"
+            )
             if res.data:
                 user_rec = res.data[0]
         if not user_rec and user_id:
-            res = supabase.table('users').select("id, email, name, role").eq("id", int(user_id)).execute()
+            res = db_execute(
+                lambda: supabase.table('users').select("id, email, name, role").eq("id", int(user_id)).execute(),
+                retries=2,
+                label="resolve_cc_admin_id"
+            )
             if res.data:
                 user_rec = res.data[0]
         if user_rec and str(user_rec.get("role") or "").lower() in ("admin", "inst_admin"):
@@ -578,23 +883,25 @@ def api_cc_admin_deleted_archive():
     """Devuelve las copias ocultas y la bitácora de eliminaciones (solo Administrador Institucional / Superadministrador)."""
     try:
         data = request.json or {}
-        inst_id = data.get('inst_id', get_active_inst_id())
+        inst_id = resolve_inst_id(data.get('inst_id'))
         admin_rec = _resolve_cc_admin_user(data.get('user_email'), data.get('user_id'))
         if not admin_rec:
             return jsonify({"status": "error", "message": "Acceso restringido al Administrador Institucional y al Superadministrador."}), 403
-        project = get_cc_project(inst_id)
+        archive_data = get_cc_archive(inst_id)
         return jsonify({
             "status": "success",
-            "hidden_deleted_archive": project.get("hidden_deleted_archive") or [],
-            "deletion_audit_log": project.get("deletion_audit_log") or []
+            "hidden_deleted_archive": archive_data.get("hidden_deleted_archive") or [],
+            "deletion_audit_log": archive_data.get("deletion_audit_log") or []
         })
+    except CCStorageError as db_e:
+        return jsonify({"status": "error", "message": f"Error de conexión con Supabase: {db_e}"}), 503
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
 
 @cambio_caracter_bp.route('/api/cambio_caracter/upload', methods=['POST'])
 def api_cambio_caracter_upload():
     try:
-        inst_id = request.form.get('inst_id', get_active_inst_id())
+        inst_id = resolve_inst_id(request.form.get('inst_id'))
         req_id = request.form.get('req_id', 'general')
         
         # Soportar múltiples archivos o archivo individual
@@ -719,9 +1026,13 @@ DIRECTRICES DE RESPUESTA:
 @cambio_caracter_bp.route('/api/cambio_caracter/skel_users', methods=['GET'])
 def api_cc_skel_users():
     req_inst_id = request.args.get('inst_id', type=int)
-    inst_id = get_active_inst_id(req_inst_id)
+    inst_id = resolve_inst_id(req_inst_id)
     try:
-        res = supabase.table('users').select('id, email, name, role, inst_id').execute()
+        res = db_execute(
+            lambda: supabase.table('users').select('id, email, name, role, inst_id').execute(),
+            retries=2,
+            label="cc_skel_users"
+        )
         all_rows = res.data or []
         valid_users = [
             u for u in all_rows
@@ -743,7 +1054,7 @@ def api_cc_skel_users():
 @cambio_caracter_bp.route('/api/cambio_caracter/ai_gap_analysis', methods=['POST'])
 def api_cc_ai_gap_analysis():
     try:
-        inst_id = request.form.get('inst_id', get_active_inst_id(), type=int)
+        inst_id = resolve_inst_id(request.form.get('inst_id'))
         mode = request.form.get('mode', 'full_diagnosis') # full_diagnosis, frente_diagnosis, draft_product, evaluate_evidence, solve_brecha, custom_prompt
         frente_name = request.form.get('frente_name', '')
         producto_codigo = request.form.get('producto_codigo', '')
@@ -1197,8 +1508,9 @@ Redacta aquí el informe técnico de brechas y las propuestas de redacción form
 
         if "ai_history" not in project:
             project["ai_history"] = []
-        project["ai_history"].insert(0, new_hist_item)
-        project["ai_gap_analysis"] = analysis_html # Keep latest for backward compatibility
+        meta_new_hist = save_cc_doc(inst_id, new_hist_item)
+        project["ai_history"].insert(0, meta_new_hist)
+        project["ai_gap_analysis"] = analysis_html[:12000] # Resumen acotado para compatibilidad
 
         # Update evaluations in project if any (soporta "No Cumple", "Parcial", "En Construcción", "Completado")
         if evaluations and isinstance(evaluations, dict):
@@ -1221,16 +1533,16 @@ Redacta aquí el informe técnico de brechas y las propuestas de redacción form
                 if b["id"] == brecha_id:
                     old_sol_id = b.get("doc_solucion_id")
                     if old_sol_id and old_sol_id != history_id:
-                        _remove_doc_and_storage_artifacts(project, old_sol_id)
-                    b["solucion_redactada"] = analysis_html
+                        _remove_doc_and_storage_artifacts(project, old_sol_id, inst_id=inst_id)
+                    b["solucion_redactada"] = analysis_html[:4000]
                     b["doc_solucion_id"] = history_id
                     b["estado"] = "Cerrada" if "conforme" in analysis_html.lower() else "En gestión"
 
-        # If it was a product draft, update the product document content
+        # If it was a product draft, update product status (contenido completo ya vive en CC_DOC)
         if mode == 'draft_product' and producto_codigo:
             for p in project.get("productos", []):
                 if p["codigo"] == producto_codigo:
-                    p["documento_contenido"] = analysis_html
+                    p["documento_contenido"] = ""
                     p["estado"] = "En Construcción"
 
         save_cc_project(inst_id, project)
@@ -1501,7 +1813,7 @@ def persist_doc_version_to_supabase_storage(inst_id, doc_item, version_entry=Non
 def api_cc_ai_history_save():
     try:
         req_json = request.json or {}
-        inst_id = req_json.get('inst_id', get_active_inst_id())
+        inst_id = resolve_inst_id(req_json.get('inst_id'))
         item_id = req_json.get('id')
         titulo = req_json.get('titulo', 'Documento Institucional')
         contenido = req_json.get('contenido', '')
@@ -1552,11 +1864,13 @@ def api_cc_ai_history_save():
 
         target_doc_ref = None
         target_ver_ref = None
+        target_idx = None
 
         if not create_new and item_id:
             found = False
-            for item in project["ai_history"]:
-                if item["id"] == item_id:
+            for idx_i, meta_item in enumerate(project["ai_history"]):
+                if meta_item.get("id") == item_id:
+                    item = get_cc_doc(inst_id, item_id, meta_doc=meta_item)
                     new_ver = bump_version(item.get("version_actual", version_actual)) if increment_version else (version_actual or item.get("version_actual", "v1.0"))
                     item["titulo"] = titulo
                     item["contenido"] = contenido
@@ -1596,6 +1910,7 @@ def api_cc_ai_history_save():
                     )
                     target_doc_ref = item
                     target_ver_ref = new_ver_entry
+                    target_idx = idx_i
                     found = True
                     break
 
@@ -1649,19 +1964,24 @@ def api_cc_ai_history_save():
                 coautores if isinstance(coautores, list) and len(coautores) > 0 else [{"nombre": autor, "dependencia": cargo_dependencia, "rol": "Líder / Co-Autor"}],
                 default_rol="Líder / Co-Autor"
             )
-            project["ai_history"].insert(0, new_doc)
             target_doc_ref = new_doc
             target_ver_ref = init_ver_entry
+            target_idx = None
 
         # Persist physical .docx version into Supabase Storage ('evidencias' bucket) and link to requirement
         storage_url = None
         if target_doc_ref:
             storage_url = persist_doc_version_to_supabase_storage(inst_id, target_doc_ref, target_ver_ref, project)
+            meta_saved = save_cc_doc(inst_id, target_doc_ref)
+            if target_idx is not None:
+                project["ai_history"][target_idx] = meta_saved
+            else:
+                project["ai_history"].insert(0, meta_saved)
 
-        # Also sync with product's main documento_contenido if linked to P1..P10
+        # Actualizar estado del producto vinculado sin duplicar cientos de KB en CC_PROJ
         for p in project.get("productos", []):
             if p.get("codigo") == producto:
-                p["documento_contenido"] = contenido
+                p["documento_contenido"] = ""
                 if p.get("estado") == "Pendiente":
                     p["estado"] = "En Construcción"
 
@@ -1847,7 +2167,7 @@ def extract_rich_markdown_from_docx(file_bytes):
 def api_cc_doc_import_file():
     """Importa un archivo .docx o .pdf construido por el equipo y lo convierte en un documento colaborativo con trazabilidad."""
     try:
-        inst_id = request.form.get('inst_id', get_active_inst_id(), type=int)
+        inst_id = resolve_inst_id(request.form.get('inst_id'))
         titulo = (request.form.get('titulo') or '').strip()
         categoria = request.form.get('categoria', 'Políticas y Modelos')
         producto = request.form.get('producto', 'P5')
@@ -1983,8 +2303,9 @@ def api_cc_doc_import_file():
             equipo_members if len(equipo_members) > 0 else [{"nombre": autor, "dependencia": cargo_dependencia, "rol": "Líder / Co-Autor"}],
             default_rol="Líder / Co-Autor"
         )
-        project["ai_history"].insert(0, new_doc)
         persist_doc_version_to_supabase_storage(inst_id, new_doc, new_doc["bitacora_versiones"][0], project)
+        meta_new_doc = save_cc_doc(inst_id, new_doc)
+        project["ai_history"].insert(0, meta_new_doc)
         save_cc_project(inst_id, project)
 
         return jsonify({
@@ -2003,7 +2324,7 @@ def api_cc_doc_add_team_contribution():
     """Registra aportes de revisión del equipo, acuerdos de mesas de trabajo o avales colegiados con uno o varios integrantes."""
     try:
         data = request.json or {}
-        inst_id = data.get('inst_id', get_active_inst_id())
+        inst_id = resolve_inst_id(data.get('inst_id'))
         doc_id = data.get('doc_id')
         autor = (data.get('autor') or 'Integrante del Equipo').strip()
         cargo_dependencia = (data.get('cargo_dependencia') or 'Comité Técnico').strip()
@@ -2017,9 +2338,10 @@ def api_cc_doc_add_team_contribution():
             return jsonify({"status": "error", "message": "Falta identificar el documento o el detalle del aporte."}), 400
 
         project = get_cc_project(inst_id)
-        target_doc = next((d for d in project.get("ai_history", []) if d["id"] == doc_id), None)
-        if not target_doc:
+        doc_idx = next((idx_d for idx_d, d in enumerate(project.get("ai_history", [])) if d.get("id") == doc_id), None)
+        if doc_idx is None:
             return jsonify({"status": "error", "message": "Documento no encontrado"}), 404
+        target_doc = get_cc_doc(inst_id, doc_id, meta_doc=project["ai_history"][doc_idx])
 
         if "aportes_equipo" not in target_doc or not isinstance(target_doc["aportes_equipo"], list):
             target_doc["aportes_equipo"] = []
@@ -2055,6 +2377,7 @@ def api_cc_doc_add_team_contribution():
             target_doc["estado_editorial"] = nuevo_estado_editorial
 
         target_doc["fecha_modificacion"] = now_iso
+        project["ai_history"][doc_idx] = save_cc_doc(inst_id, target_doc)
         save_cc_project(inst_id, project)
 
         return jsonify({
@@ -2239,10 +2562,12 @@ def _clean_acta_payload(acta_in, fallback_defaults=None):
     return clean
 
 
-def _find_doc_and_aporte(project, doc_id, aporte_id):
-    target_doc = next((d for d in (project.get("ai_history") or []) if d.get("id") == doc_id), None)
-    if not target_doc:
+def _find_doc_and_aporte(project, doc_id, aporte_id, inst_id=None):
+    doc_idx = next((idx_d for idx_d, d in enumerate(project.get("ai_history") or []) if d.get("id") == doc_id), None)
+    if doc_idx is None:
         return None, None
+    meta_doc = project["ai_history"][doc_idx]
+    target_doc = get_cc_doc(inst_id, doc_id, meta_doc=meta_doc) if inst_id is not None else meta_doc
     target_ap = next((a for a in (target_doc.get("aportes_equipo") or []) if a.get("id") == aporte_id), None)
     return target_doc, target_ap
 
@@ -2272,7 +2597,11 @@ def _get_acta_logo_source(inst_id, project):
     if custom:
         return custom
     try:
-        inst_res = supabase.table('institution').select("logo_url, name").eq("id", int(inst_id)).execute()
+        inst_res = db_execute(
+            lambda: supabase.table('institution').select("logo_url, name").eq("id", int(inst_id)).execute(),
+            retries=2,
+            label="cc_acta_logo_inst"
+        )
         if inst_res.data and inst_res.data[0].get("logo_url"):
             return inst_res.data[0]["logo_url"]
     except Exception as e:
@@ -2309,7 +2638,7 @@ def api_cc_acta_logo():
     try:
         if request.method == 'POST':
             data = request.json or {}
-            inst_id = data.get('inst_id', get_active_inst_id())
+            inst_id = resolve_inst_id(data.get('inst_id'))
             logo_data = str(data.get('logo_data') or '')
             if logo_data and (not logo_data.startswith('data:image/') or len(logo_data) > 2_000_000):
                 return jsonify({"status": "error", "message": "El logo debe ser una imagen (PNG/JPG) de máximo 1.5 MB."}), 400
@@ -2317,11 +2646,15 @@ def api_cc_acta_logo():
             project["acta_logo_data"] = logo_data
             save_cc_project(inst_id, project)
             return jsonify({"status": "success", "logo": _get_acta_logo_source(inst_id, project)})
-        inst_id = request.args.get('inst_id', get_active_inst_id(), type=int)
+        inst_id = resolve_inst_id(request.args.get('inst_id'))
         project = get_cc_project(inst_id)
         inst_name = "INTENALCO EDUCACIÓN SUPERIOR"
         try:
-            inst_res = supabase.table('institution').select("name").eq("id", int(inst_id)).execute()
+            inst_res = db_execute(
+                lambda: supabase.table('institution').select("name").eq("id", int(inst_id)).execute(),
+                retries=2,
+                label="cc_acta_inst_name"
+            )
             if inst_res.data and inst_res.data[0].get("name"):
                 inst_name = inst_res.data[0]["name"]
         except Exception:
@@ -2341,9 +2674,9 @@ def api_cc_doc_acta_get():
     """Obtiene el acta guardada o genera una propuesta institucional con los datos de la mesa y el documento."""
     try:
         data = request.json or {}
-        inst_id = data.get('inst_id', get_active_inst_id())
+        inst_id = resolve_inst_id(data.get('inst_id'))
         project = get_cc_project(inst_id)
-        target_doc, target_ap = _find_doc_and_aporte(project, data.get('doc_id'), data.get('aporte_id'))
+        target_doc, target_ap = _find_doc_and_aporte(project, data.get('doc_id'), data.get('aporte_id'), inst_id=inst_id)
         if not target_ap:
             return jsonify({"status": "error", "message": "No se encontró el registro de la mesa en la bitácora."}), 404
 
@@ -2392,15 +2725,20 @@ def api_cc_doc_acta_save():
     """Guarda (crea o actualiza) el acta institucional de una mesa de trabajo registrada en la bitácora."""
     try:
         data = request.json or {}
-        inst_id = data.get('inst_id', get_active_inst_id())
+        inst_id = resolve_inst_id(data.get('inst_id'))
         project = get_cc_project(inst_id)
-        target_doc, target_ap = _find_doc_and_aporte(project, data.get('doc_id'), data.get('aporte_id'))
+        target_doc, target_ap = _find_doc_and_aporte(project, data.get('doc_id'), data.get('aporte_id'), inst_id=inst_id)
         if not target_ap:
             return jsonify({"status": "error", "message": "No se encontró el registro de la mesa en la bitácora."}), 404
 
         defaults = _build_default_acta_from_aporte(project, target_doc, target_ap)
         acta_clean = _clean_acta_payload(data.get('acta'), fallback_defaults=defaults)
         acta_saved = _persist_acta(project, target_doc, target_ap, acta_clean, data.get('user_name', ''))
+        meta_doc = save_cc_doc(inst_id, target_doc)
+        for idx_d, d in enumerate(project.get("ai_history") or []):
+            if d.get("id") == target_doc.get("id"):
+                project["ai_history"][idx_d] = meta_doc
+                break
         save_cc_project(inst_id, project)
         return jsonify({"status": "success", "acta": acta_saved})
     except Exception as e:
@@ -2413,9 +2751,9 @@ def api_cc_doc_acta_ai_draft():
     """Propone con IA el desarrollo, las conclusiones y los compromisos del acta a partir del aporte y la brecha."""
     try:
         data = request.json or {}
-        inst_id = data.get('inst_id', get_active_inst_id())
+        inst_id = resolve_inst_id(data.get('inst_id'))
         project = get_cc_project(inst_id)
-        target_doc, target_ap = _find_doc_and_aporte(project, data.get('doc_id'), data.get('aporte_id'))
+        target_doc, target_ap = _find_doc_and_aporte(project, data.get('doc_id'), data.get('aporte_id'), inst_id=inst_id)
         if not target_ap:
             return jsonify({"status": "error", "message": "No se encontró el registro de la mesa."}), 404
 
@@ -2752,9 +3090,9 @@ def api_cc_doc_acta_word():
         payload = request.get_json(silent=True)
         if payload is None:
             payload = json.loads(request.form.get('payload') or '{}')
-        inst_id = payload.get('inst_id', get_active_inst_id())
+        inst_id = resolve_inst_id(payload.get('inst_id'))
         project = get_cc_project(inst_id)
-        target_doc, target_ap = _find_doc_and_aporte(project, payload.get('doc_id'), payload.get('aporte_id'))
+        target_doc, target_ap = _find_doc_and_aporte(project, payload.get('doc_id'), payload.get('aporte_id'), inst_id=inst_id)
         if not target_ap:
             return jsonify({"status": "error", "message": "No se encontró el registro de la mesa."}), 404
 
@@ -2762,6 +3100,11 @@ def api_cc_doc_acta_word():
         raw_acta = payload.get('acta') or target_ap.get('acta') or defaults
         acta_clean = _clean_acta_payload(raw_acta, fallback_defaults=defaults)
         acta_saved = _persist_acta(project, target_doc, target_ap, acta_clean, payload.get('user_name', ''))
+        meta_doc = save_cc_doc(inst_id, target_doc)
+        for idx_d, d in enumerate(project.get("ai_history") or []):
+            if d.get("id") == target_doc.get("id"):
+                project["ai_history"][idx_d] = meta_doc
+                break
         save_cc_project(inst_id, project)
 
         logo_bytes = _logo_source_to_bytes(_get_acta_logo_source(inst_id, project))
@@ -2779,7 +3122,7 @@ def api_cc_doc_update_team():
     """Agrega o elimina integrantes del equipo de trabajo permanente asignado a un documento co-construido."""
     try:
         data = request.json or {}
-        inst_id = data.get('inst_id', get_active_inst_id())
+        inst_id = resolve_inst_id(data.get('inst_id'))
         doc_id = data.get('doc_id')
         action = data.get('action', 'add')  # 'add' o 'remove'
         if not doc_id:
@@ -2823,7 +3166,7 @@ def api_cc_doc_ai_audit_compliance():
     """Evalúa un documento co-construido (ej. Modelo Pedagógico, Reglamentos) frente al requerimiento normativo MEN."""
     try:
         data = request.json or {}
-        inst_id = data.get('inst_id', get_active_inst_id())
+        inst_id = resolve_inst_id(data.get('inst_id'))
         doc_id = data.get('doc_id')
         contenido = (data.get('contenido') or '').strip()
         titulo = data.get('titulo', 'Documento Institucional')
@@ -2835,7 +3178,8 @@ def api_cc_doc_ai_audit_compliance():
             return jsonify({"status": "error", "message": "El documento está vacío. Escribe o importa contenido antes de auditarlo."}), 400
 
         project = get_cc_project(inst_id)
-        target_doc = next((d for d in project.get("ai_history", []) if d["id"] == doc_id), None)
+        doc_idx = next((idx_d for idx_d, d in enumerate(project.get("ai_history", [])) if d.get("id") == doc_id), None)
+        target_doc = get_cc_doc(inst_id, doc_id, meta_doc=project["ai_history"][doc_idx]) if doc_idx is not None else None
 
         req_item = next((r for r in REQUISITOS if r['id'] == requisito_id), None)
         if not req_item:
@@ -3014,6 +3358,9 @@ Redacta aquí el texto normativo o técnico exacto (artículos, parágrafos o ta
                 target_doc["auditorias_ia"] = []
             target_doc["auditorias_ia"].insert(0, audit_record)
             target_doc["ultimo_puntaje_ia"] = audit_record["puntaje_cumplimiento"]
+            meta_updated = save_cc_doc(inst_id, target_doc)
+            if doc_idx is not None:
+                project["ai_history"][doc_idx] = meta_updated
 
         # Actualizar también las 6 preguntas del requisito en la matriz si aplica
         rid = req_item.get("id")
@@ -3046,12 +3393,20 @@ def verify_cc_user_password(user_email, user_id, password):
     user_record = None
     try:
         if email_clean:
-            res = supabase.table('users').select("*").ilike("email", email_clean).execute()
+            res = db_execute(
+                lambda: supabase.table('users').select("*").ilike("email", email_clean).execute(),
+                retries=2,
+                label="verify_cc_pwd_email"
+            )
             if res.data:
                 user_record = res.data[0]
         if not user_record and user_id:
             try:
-                res_id = supabase.table('users').select("*").eq("id", int(user_id)).execute()
+                res_id = db_execute(
+                    lambda: supabase.table('users').select("*").eq("id", int(user_id)).execute(),
+                    retries=2,
+                    label="verify_cc_pwd_id"
+                )
                 if res_id.data:
                     user_record = res_id.data[0]
             except Exception:
@@ -3088,14 +3443,15 @@ def _purge_doc_storage_files(doc_obj):
             print(f"[CC Purge Doc Storage] Warning: {st_e}")
 
 
-def _remove_doc_and_storage_artifacts(project, doc_id, purge_storage=True):
+def _remove_doc_and_storage_artifacts(project, doc_id, purge_storage=True, inst_id=None):
     """Desvincula un documento/análisis de ai_history, evidencias auto-vinculadas y referencias en brechas.
     Si purge_storage=False, conserva los archivos en Supabase Storage para la copia oculta del Administrador."""
     if not project or not doc_id:
         return None, {}
-    target = next((h for h in (project.get("ai_history") or []) if h.get("id") == doc_id), None)
-    if not target:
+    meta_target = next((h for h in (project.get("ai_history") or []) if h.get("id") == doc_id), None)
+    if not meta_target:
         return None, {}
+    target = get_cc_doc(inst_id, doc_id, meta_doc=meta_target) if inst_id is not None else meta_target
 
     paths_to_match = set()
     for k_p in ("supabase_storage_path", "storage_path", "saved_doc_path"):
@@ -3107,6 +3463,9 @@ def _remove_doc_and_storage_artifacts(project, doc_id, purge_storage=True):
 
     if purge_storage:
         _purge_doc_storage_files(target)
+
+    if inst_id is not None:
+        delete_cc_doc(inst_id, doc_id)
 
     detached_evidences = {}
     code_prefix = f"{target.get('codigo_doc', '')} - " if target.get("codigo_doc") else None
@@ -3164,7 +3523,7 @@ def api_cc_ai_history_delete():
     que solo puede ver y eliminar definitivamente el Administrador Institucional."""
     try:
         req_data = request.json or {}
-        inst_id = req_data.get('inst_id', get_active_inst_id())
+        inst_id = resolve_inst_id(req_data.get('inst_id'))
         item_id = req_data.get('id')
         password = req_data.get('password', '')
         user_email = req_data.get('user_email', '')
@@ -3181,7 +3540,7 @@ def api_cc_ai_history_delete():
         if "ai_history" not in project or not item_id:
             return jsonify({"status": "error", "message": "Documento no encontrado."}), 404
 
-        target_doc, detached_evidences = _remove_doc_and_storage_artifacts(project, item_id, purge_storage=False)
+        target_doc, detached_evidences = _remove_doc_and_storage_artifacts(project, item_id, purge_storage=False, inst_id=inst_id)
         if not target_doc:
             return jsonify({"status": "error", "message": "El documento especificado ya no se encuentra en la lista activa."}), 404
 
@@ -3208,10 +3567,11 @@ def api_cc_ai_history_delete():
             "doc_snapshot": target_doc,
             "detached_evidences": detached_evidences
         }
-        project.setdefault("hidden_deleted_archive", []).insert(0, archive_entry)
+        archive_data = get_cc_archive(inst_id)
+        archive_data["hidden_deleted_archive"].insert(0, archive_entry)
 
         _append_cc_deletion_audit_log(
-            project,
+            archive_data,
             accion="Eliminado del expediente activo (Copia Oculta generada para Admin)",
             item_type="Documento / Análisis IA",
             codigo=archive_entry["codigo"],
@@ -3223,12 +3583,14 @@ def api_cc_ai_history_delete():
             motivo=motivo
         )
 
+        save_cc_archive(inst_id, archive_data)
+        project["hidden_deleted_count"] = len(archive_data["hidden_deleted_archive"])
         save_cc_project(inst_id, project)
         return jsonify({
             "status": "success",
             "message": "El análisis fue retirado del expediente activo y resguardado en copia oculta para el Administrador Institucional.",
-            "hidden_deleted_archive": project["hidden_deleted_archive"],
-            "deletion_audit_log": project["deletion_audit_log"]
+            "hidden_deleted_archive": archive_data["hidden_deleted_archive"],
+            "deletion_audit_log": archive_data["deletion_audit_log"]
         })
     except Exception as e:
         print(f"[CC AI History Delete] Error: {e}")
@@ -3240,7 +3602,7 @@ def api_cc_brecha_save():
     """Crea una nueva brecha o actualiza una existente (por índice o código) en la Matriz de Brechas."""
     try:
         data = request.json or {}
-        inst_id = data.get('inst_id', get_active_inst_id())
+        inst_id = resolve_inst_id(data.get('inst_id'))
         idx = data.get('index')
         brecha_payload = data.get('brecha') or {}
 
@@ -3293,7 +3655,7 @@ def api_cc_brecha_delete():
     (incluyendo su documento/análisis IA vinculado) que solo puede ver y eliminar definitivamente el Administrador Institucional."""
     try:
         data = request.json or {}
-        inst_id = data.get('inst_id', get_active_inst_id())
+        inst_id = resolve_inst_id(data.get('inst_id'))
         idx = data.get('index')
         brecha_id = data.get('id')
         delete_linked_doc = data.get('delete_linked_doc', True)
@@ -3329,7 +3691,7 @@ def api_cc_brecha_delete():
         if delete_linked_doc:
             linked_doc_id = target_b.get("doc_solucion_id")
             if linked_doc_id:
-                doc_snap, det_ev = _remove_doc_and_storage_artifacts(project, linked_doc_id, purge_storage=False)
+                doc_snap, det_ev = _remove_doc_and_storage_artifacts(project, linked_doc_id, purge_storage=False, inst_id=inst_id)
                 if doc_snap:
                     linked_docs_snapshots.append(doc_snap)
                     for r_k, ev_list in det_ev.items():
@@ -3341,7 +3703,7 @@ def api_cc_brecha_delete():
                     if h.get("tipo") == "solve_brecha" and b_code in (h.get("titulo") or "")
                 ]
                 for m_id in matching_docs:
-                    doc_snap, det_ev = _remove_doc_and_storage_artifacts(project, m_id, purge_storage=False)
+                    doc_snap, det_ev = _remove_doc_and_storage_artifacts(project, m_id, purge_storage=False, inst_id=inst_id)
                     if doc_snap:
                         linked_docs_snapshots.append(doc_snap)
                         for r_k, ev_list in det_ev.items():
@@ -3370,10 +3732,11 @@ def api_cc_brecha_delete():
             "linked_docs_snapshots": linked_docs_snapshots,
             "detached_evidences": combined_detached_evidences
         }
-        project.setdefault("hidden_deleted_archive", []).insert(0, archive_entry)
+        archive_data = get_cc_archive(inst_id)
+        archive_data["hidden_deleted_archive"].insert(0, archive_entry)
 
         _append_cc_deletion_audit_log(
-            project,
+            archive_data,
             accion="Eliminado del expediente activo (Copia Oculta generada para Admin)",
             item_type="Brecha + Análisis IA" if linked_docs_snapshots else "Brecha Institucional",
             codigo=archive_entry["codigo"],
@@ -3385,13 +3748,15 @@ def api_cc_brecha_delete():
             motivo=motivo
         )
 
+        save_cc_archive(inst_id, archive_data)
         project["brechas"] = brechas
+        project["hidden_deleted_count"] = len(archive_data["hidden_deleted_archive"])
         save_cc_project(inst_id, project)
         return jsonify({
             "status": "success",
             "brechas": project["brechas"],
-            "hidden_deleted_archive": project["hidden_deleted_archive"],
-            "deletion_audit_log": project["deletion_audit_log"]
+            "hidden_deleted_archive": archive_data["hidden_deleted_archive"],
+            "deletion_audit_log": archive_data["deletion_audit_log"]
         })
     except Exception as e:
         print(f"[CC Brecha Delete] Error: {e}")
@@ -3405,7 +3770,7 @@ def api_cc_admin_permanent_delete():
     y deja constancia en el registro de auditoría."""
     try:
         data = request.json or {}
-        inst_id = data.get('inst_id', get_active_inst_id())
+        inst_id = resolve_inst_id(data.get('inst_id'))
         archive_id = data.get('archive_id')
         password = data.get('password', '')
         user_email = data.get('user_email', '')
@@ -3425,8 +3790,8 @@ def api_cc_admin_permanent_delete():
                 "message": "Acceso denegado: Solo el Administrador Institucional o el Superadministrador pueden eliminar definitivamente una copia oculta."
             }), 403
 
-        project = get_cc_project(inst_id)
-        archive_list = project.get("hidden_deleted_archive") or []
+        archive_data = get_cc_archive(inst_id)
+        archive_list = archive_data.get("hidden_deleted_archive") or []
         target_arch = next((a for a in archive_list if a.get("archive_id") == archive_id), None)
         if not target_arch:
             return jsonify({"status": "error", "message": "La copia oculta especificada no fue encontrada."}), 404
@@ -3436,10 +3801,10 @@ def api_cc_admin_permanent_delete():
         for d_snap in (target_arch.get("linked_docs_snapshots") or []):
             _purge_doc_storage_files(d_snap)
 
-        project["hidden_deleted_archive"] = [a for a in archive_list if a.get("archive_id") != archive_id]
+        archive_data["hidden_deleted_archive"] = [a for a in archive_list if a.get("archive_id") != archive_id]
 
         _append_cc_deletion_audit_log(
-            project,
+            archive_data,
             accion="Eliminación Definitiva Autorizada por Administrador",
             item_type="Documento / Análisis IA" if target_arch.get("item_type") == "documento" else "Brecha Institucional",
             codigo=target_arch.get("codigo", ""),
@@ -3451,11 +3816,14 @@ def api_cc_admin_permanent_delete():
             motivo=motivo
         )
 
+        save_cc_archive(inst_id, archive_data)
+        project = get_cc_project(inst_id)
+        project["hidden_deleted_count"] = len(archive_data["hidden_deleted_archive"])
         save_cc_project(inst_id, project)
         return jsonify({
             "status": "success",
-            "hidden_deleted_archive": project["hidden_deleted_archive"],
-            "deletion_audit_log": project["deletion_audit_log"]
+            "hidden_deleted_archive": archive_data["hidden_deleted_archive"],
+            "deletion_audit_log": archive_data["deletion_audit_log"]
         })
     except Exception as e:
         print(f"[CC Admin Permanent Delete] Error: {e}")
@@ -3468,7 +3836,7 @@ def api_cc_admin_restore_deleted():
     Restaura una copia oculta de vuelta al expediente activo (ai_history / brechas / requisitos)."""
     try:
         data = request.json or {}
-        inst_id = data.get('inst_id', get_active_inst_id())
+        inst_id = resolve_inst_id(data.get('inst_id'))
         archive_id = data.get('archive_id')
         password = data.get('password', '')
         user_email = data.get('user_email', '')
@@ -3488,7 +3856,8 @@ def api_cc_admin_restore_deleted():
             }), 403
 
         project = get_cc_project(inst_id)
-        archive_list = project.get("hidden_deleted_archive") or []
+        archive_data = get_cc_archive(inst_id)
+        archive_list = archive_data.get("hidden_deleted_archive") or []
         target_arch = next((a for a in archive_list if a.get("archive_id") == archive_id), None)
         if not target_arch:
             return jsonify({"status": "error", "message": "La copia oculta especificada no fue encontrada."}), 404
@@ -3497,14 +3866,16 @@ def api_cc_admin_restore_deleted():
             doc_snap = target_arch["doc_snapshot"]
             existing_ids = {h.get("id") for h in (project.get("ai_history") or [])}
             if doc_snap.get("id") not in existing_ids:
-                project.setdefault("ai_history", []).insert(0, doc_snap)
+                meta_restored = save_cc_doc(inst_id, doc_snap)
+                project.setdefault("ai_history", []).insert(0, meta_restored)
         elif target_arch.get("item_type") == "brecha" and target_arch.get("brecha_snapshot"):
             b_snap = target_arch["brecha_snapshot"]
             project.setdefault("brechas", []).append(b_snap)
             existing_ids = {h.get("id") for h in (project.get("ai_history") or [])}
             for d_snap in (target_arch.get("linked_docs_snapshots") or []):
                 if isinstance(d_snap, dict) and d_snap.get("id") not in existing_ids:
-                    project.setdefault("ai_history", []).insert(0, d_snap)
+                    meta_restored = save_cc_doc(inst_id, d_snap)
+                    project.setdefault("ai_history", []).insert(0, meta_restored)
 
         det_ev = target_arch.get("detached_evidences") or {}
         if isinstance(det_ev, dict):
@@ -3516,10 +3887,10 @@ def api_cc_admin_restore_deleted():
                         if isinstance(ev_item, dict) and ev_item.get("path") not in curr_paths:
                             curr_evs.append(ev_item)
 
-        project["hidden_deleted_archive"] = [a for a in archive_list if a.get("archive_id") != archive_id]
+        archive_data["hidden_deleted_archive"] = [a for a in archive_list if a.get("archive_id") != archive_id]
 
         _append_cc_deletion_audit_log(
-            project,
+            archive_data,
             accion="Restaurado al Expediente Activo por Administrador",
             item_type="Documento / Análisis IA" if target_arch.get("item_type") == "documento" else "Brecha Institucional",
             codigo=target_arch.get("codigo", ""),
@@ -3531,12 +3902,14 @@ def api_cc_admin_restore_deleted():
             motivo="Restauración de copia oculta autorizada por Administrador Institucional"
         )
 
+        save_cc_archive(inst_id, archive_data)
+        project["hidden_deleted_count"] = len(archive_data["hidden_deleted_archive"])
         save_cc_project(inst_id, project)
         return jsonify({
             "status": "success",
             "project": project,
-            "hidden_deleted_archive": project["hidden_deleted_archive"],
-            "deletion_audit_log": project["deletion_audit_log"]
+            "hidden_deleted_archive": archive_data["hidden_deleted_archive"],
+            "deletion_audit_log": archive_data["deletion_audit_log"]
         })
     except Exception as e:
         print(f"[CC Admin Restore Deleted] Error: {e}")
@@ -3554,14 +3927,17 @@ def set_docx_cell_bg(cell, hex_color):
 @cambio_caracter_bp.route('/api/cambio_caracter/download_word', methods=['POST'])
 def api_cc_download_word():
     try:
-        inst_id = request.form.get('inst_id', get_active_inst_id(), type=int)
+        inst_id = resolve_inst_id(request.form.get('inst_id'))
         doc_id = request.form.get('doc_id', '')
         title = request.form.get('title', 'Documento Institucional - Cambio de Carácter')
         text = request.form.get('content', '')
         include_trace = request.form.get('include_traceability', '1') == '1'
 
         project = get_cc_project(inst_id)
-        doc_item = next((h for h in project.get("ai_history", []) if h.get("id") == doc_id), None)
+        meta_doc = next((h for h in project.get("ai_history", []) if h.get("id") == doc_id), None)
+        doc_item = get_cc_doc(inst_id, doc_id, meta_doc=meta_doc) if meta_doc else None
+        if not text and doc_item:
+            text = doc_item.get("contenido", "")
 
         frente_name = doc_item.get("frente", "General") if doc_item else "General"
         leader_name = doc_item.get("autor", "") if doc_item else ""
@@ -3977,14 +4353,17 @@ def api_cc_download_word():
 @cambio_caracter_bp.route('/api/cambio_caracter/download_pdf', methods=['POST'])
 def api_cc_download_pdf():
     try:
-        inst_id = request.form.get('inst_id', get_active_inst_id(), type=int)
+        inst_id = resolve_inst_id(request.form.get('inst_id'))
         doc_id = request.form.get('doc_id', '')
         title = request.form.get('title', 'Documento Institucional - Cambio de Caracter')
         text = request.form.get('content', '')
         include_trace = request.form.get('include_traceability', '1') == '1'
 
         project = get_cc_project(inst_id)
-        doc_item = next((h for h in project.get("ai_history", []) if h.get("id") == doc_id), None)
+        meta_doc = next((h for h in project.get("ai_history", []) if h.get("id") == doc_id), None)
+        doc_item = get_cc_doc(inst_id, doc_id, meta_doc=meta_doc) if meta_doc else None
+        if not text and doc_item:
+            text = doc_item.get("contenido", "")
 
         frente_name = doc_item.get("frente", "General") if doc_item else "General"
         leader_name = doc_item.get("autor", "") if doc_item else ""
@@ -4260,7 +4639,7 @@ def api_cc_download_pdf():
 @cambio_caracter_bp.route('/api/cambio_caracter/export_excel', methods=['GET'])
 def api_cc_export_excel():
     try:
-        inst_id = request.args.get('inst_id', get_active_inst_id(), type=int)
+        inst_id = resolve_inst_id(request.args.get('inst_id'))
         project = get_cc_project(inst_id)
 
         wb = openpyxl.Workbook()
@@ -4475,8 +4854,11 @@ def api_cc_export_excel():
         ws_dc.append(headers_dc)
         style_header_row(ws_dc, len(headers_dc))
         for row_idx, d_item in enumerate(project.get("ai_history", []), start=2):
-            auds = d_item.get("auditorias_ia", [])
-            pct_ia = f"{auds[0].get('puntaje_cumplimiento', 0)}%" if auds else "Pendiente auditar"
+            auds = d_item.get("auditorias_ia") or []
+            latest_aud = auds[0] if auds else d_item.get("latest_audit_summary")
+            pct_ia = f"{latest_aud.get('puntaje_cumplimiento', 0)}%" if isinstance(latest_aud, dict) else "Pendiente auditar"
+            v_cnt = len(d_item["bitacora_versiones"]) if isinstance(d_item.get("bitacora_versiones"), list) else int(d_item.get("versiones_count") or 1)
+            ap_cnt = len(d_item["aportes_equipo"]) if isinstance(d_item.get("aportes_equipo"), list) else int(d_item.get("aportes_count") or 0)
             ws_dc.append([
                 d_item.get("codigo_doc", ""),
                 d_item.get("titulo", ""),
@@ -4487,8 +4869,8 @@ def api_cc_export_excel():
                 d_item.get("version_actual", "v1.0"),
                 d_item.get("estado_editorial", "En Construcción"),
                 f"{d_item.get('autor', '')} ({d_item.get('cargo_dependencia', '')})",
-                len(d_item.get("bitacora_versiones", [])),
-                len(d_item.get("aportes_equipo", [])),
+                v_cnt,
+                ap_cnt,
                 pct_ia
             ])
             for c in range(1, len(headers_dc) + 1):
@@ -4513,8 +4895,8 @@ def api_cc_reset_project():
     """Elimina todos los registros de prueba, evidencias y versiones previas del proyecto de Cambio de Carácter y lo reinicia en 0%."""
     try:
         data = request.json or {}
-        inst_id = int(data.get("inst_id") or get_active_inst_id())
-        existing = get_cc_project(inst_id)
+        inst_id = resolve_inst_id(data.get("inst_id"))
+        existing = get_cc_project(inst_id, strict=False)
 
         paths_to_delete = []
         for r_val in (existing.get("requisitos") or {}).values():
@@ -4522,12 +4904,20 @@ def api_cc_reset_project():
                 if ev.get("path"):
                     paths_to_delete.append(ev["path"])
 
-        for doc_item in (existing.get("ai_history") or []):
-            if doc_item.get("storage_path"):
-                paths_to_delete.append(doc_item["storage_path"])
-            for v in (doc_item.get("bitacora_versiones") or []):
+        for doc_meta in (existing.get("ai_history") or []):
+            doc_id = doc_meta.get("id")
+            doc_full = get_cc_doc(inst_id, doc_id, meta_doc=doc_meta) if doc_id else doc_meta
+            if doc_full.get("storage_path"):
+                paths_to_delete.append(doc_full["storage_path"])
+            if doc_full.get("supabase_storage_path"):
+                paths_to_delete.append(doc_full["supabase_storage_path"])
+            for v in (doc_full.get("bitacora_versiones") or []):
                 if v.get("storage_path"):
                     paths_to_delete.append(v["storage_path"])
+            if doc_id:
+                delete_cc_doc(inst_id, doc_id)
+
+        _delete_statistics_row(_cc_archive_table_id(inst_id))
 
         unique_paths = list({p for p in paths_to_delete if p})
         try:
