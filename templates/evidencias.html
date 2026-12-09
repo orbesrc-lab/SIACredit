@@ -23,6 +23,45 @@
 
         .aspect-card { background: var(--white); border-radius: 12px; padding: 25px; box-shadow: var(--shadow-sm); border: 1px solid var(--border-color); margin-bottom: 25px; }
         .aspect-card h4 { font-size: 1.1rem; margin-bottom: 15px; color: var(--text-main); border-bottom: 1px solid var(--border-color); padding-bottom: 10px; }
+        .aspect-header-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; border-bottom: 1px solid var(--border-color); padding-bottom: 12px; margin-bottom: 15px; }
+        .btn-aspect-help { flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; padding: 6px 13px; border-radius: 999px; border: 1px solid #c7d2fe; background: linear-gradient(135deg, #eef2ff 0%, #e0e7ff 100%); color: #3730a3; font-size: 0.82rem; font-weight: 700; cursor: pointer; transition: all 0.2s ease; white-space: nowrap; }
+        .btn-aspect-help:hover { background: linear-gradient(135deg, #4f46e5 0%, #4338ca 100%); color: #ffffff; border-color: #4338ca; transform: translateY(-1px); box-shadow: 0 4px 10px rgba(79, 70, 229, 0.22); }
+
+        /* Modal Guía Experta de Aspecto a Evaluar */
+        .aspect-help-overlay { display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); backdrop-filter: blur(3px); z-index: 10500; align-items: center; justify-content: center; padding: 20px; }
+        .aspect-help-overlay.open { display: flex; }
+        .aspect-help-modal { background: #ffffff; width: 100%; max-width: 920px; max-height: 88vh; border-radius: 16px; box-shadow: 0 25px 50px -12px rgba(15, 23, 42, 0.35); display: flex; flex-direction: column; overflow: hidden; border: 1px solid #e2e8f0; }
+        .aspect-help-header { padding: 18px 24px; background: linear-gradient(135deg, #1e1b4b 0%, #3730a3 100%); color: #ffffff; display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+        .aspect-help-header h3 { margin: 0; font-size: 1.12rem; font-weight: 700; line-height: 1.35; }
+        .aspect-help-subtitle { font-size: 0.82rem; color: #c7d2fe; margin-top: 4px; }
+        .aspect-help-close { background: rgba(255,255,255,0.16); color: #ffffff; border: none; border-radius: 8px; width: 34px; height: 34px; font-size: 1.25rem; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+        .aspect-help-close:hover { background: rgba(255,255,255,0.28); }
+        .aspect-help-body { padding: 22px 26px; overflow-y: auto; flex: 1; background: #f8fafc; color: #1e293b; }
+        .aspect-help-footer { padding: 14px 24px; background: #ffffff; border-top: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+        .aspect-help-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; }
+        .aspect-help-badge.doc { background: #dbeafe; color: #1e40af; }
+        .aspect-help-badge.opinion { background: #fef3c7; color: #92400e; }
+        .aspect-help-badge.mixto { background: #ede9fe; color: #5b21b6; }
+        .aspect-help-section { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px 20px; margin-bottom: 16px; }
+        .aspect-help-section h5 { margin: 0 0 10px 0; font-size: 0.98rem; color: #0f172a; display: flex; align-items: center; gap: 8px; }
+        .aspect-help-ev-cat { margin-bottom: 14px; }
+        .aspect-help-ev-cat:last-child { margin-bottom: 0; }
+        .aspect-help-ev-cat-title { font-size: 0.86rem; font-weight: 700; color: #3730a3; text-transform: uppercase; letter-spacing: 0.03em; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px dashed #c7d2fe; }
+        .aspect-help-ev-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+        .aspect-help-ev-card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 14px; }
+        .aspect-help-ev-card strong { display: block; font-size: 0.88rem; color: #0f172a; margin-bottom: 4px; }
+        .aspect-help-ev-card p { margin: 0 0 8px 0; font-size: 0.82rem; color: #475569; line-height: 1.45; }
+        .aspect-help-fmt { display: inline-block; font-size: 0.72rem; font-weight: 600; background: #e0e7ff; color: #3730a3; padding: 2px 8px; border-radius: 6px; }
+        .aspect-help-opinion-box { background: linear-gradient(135deg, #ecfdf5 0%, #eef2ff 100%); border: 2px solid #6366f1; border-radius: 14px; padding: 18px 20px; margin-bottom: 16px; }
+        .aspect-help-survey-btn { display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px; border-radius: 10px; background: linear-gradient(135deg, #4f46e5 0%, #059669 100%); color: #ffffff !important; font-weight: 700; font-size: 0.88rem; text-decoration: none; box-shadow: 0 4px 12px rgba(79, 70, 229, 0.25); transition: transform 0.15s ease; }
+        .aspect-help-survey-btn:hover { transform: translateY(-1px); }
+        .aspect-help-actor-card { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 14px 16px; margin-top: 12px; }
+        .aspect-help-actor-title { font-weight: 700; font-size: 0.9rem; color: #1e1b4b; margin-bottom: 4px; }
+        .aspect-help-actor-focus { font-size: 0.8rem; color: #64748b; margin-bottom: 10px; }
+        .aspect-help-q-item { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 8px 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 8px; font-size: 0.84rem; color: #1e293b; line-height: 1.45; }
+        .aspect-help-q-item:last-child { margin-bottom: 0; }
+        .btn-copy-q { flex-shrink: 0; padding: 4px 9px; font-size: 0.74rem; font-weight: 600; border-radius: 6px; border: 1px solid #cbd5e1; background: #ffffff; color: #334155; cursor: pointer; }
+        .btn-copy-q:hover { background: #eef2ff; border-color: #6366f1; color: #3730a3; }
         
         .evidence-list { margin-top: 15px; display: flex; flex-direction: column; gap: 10px; }
         .evidence-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 15px; background: #f8fafc; border: 1px solid var(--border-color); border-radius: 8px; }
@@ -1349,14 +1388,24 @@ function updateFactor10Charts() {
             currentEvDataCache = Array.isArray(evidences) ? evidences : [];
             
             let characteristic = null;
+            let parentFactor = null;
             model.forEach(f => {
                 const found = f.characteristics.find(c => c.id === charId);
-                if (found) characteristic = found;
+                if (found) { characteristic = found; parentFactor = f; }
             });
             if(!characteristic) return;
 
+            window._aspectHelpMeta = window._aspectHelpMeta || {};
             let html = `<h2 style="margin-bottom: 25px;">Característica ${characteristic.number}: ${characteristic.name}</h2>`;
             characteristic.aspects.forEach((aspect, index) => {
+                window._aspectHelpMeta[String(aspect.id)] = {
+                    aspectId: aspect.id,
+                    aspectNumber: index + 1,
+                    aspectText: aspect.text,
+                    charNumber: characteristic.number,
+                    charName: characteristic.name,
+                    factorName: parentFactor ? (parentFactor.name || parentFactor.title || `Factor ${parentFactor.number || ''}`) : ''
+                };
                 const aspectEvidences = (currentEvDataCache || []).filter(ev => ev.aspect_id === aspect.id);
                 let evHtml = '<div class="evidence-list">';
                 aspectEvidences.forEach(ev => {
@@ -1385,7 +1434,10 @@ function updateFactor10Charts() {
                 evHtml += '</div>';
 
                 html += `<div class="aspect-card">
-                    <h4>Aspecto ${index + 1}: ${aspect.text}</h4>
+                    <div class="aspect-header-row">
+                        <h4 style="margin-bottom:0; border-bottom:none; padding-bottom:0; flex:1;">Aspecto ${index + 1}: ${aspect.text}</h4>
+                        <button type="button" class="btn-aspect-help" onclick="openAspectHelpModal('${aspect.id}')" title="Ver qué significa este aspecto, ejemplos de evidencias y sugerencias de encuestas">💡 Ayuda</button>
+                    </div>
                     <div class="form-group" style="margin-bottom:15px;">
                         <label style="font-size:0.8rem;">Periodo Académico</label>
                         <select id="evidencePeriod_${aspect.id}" style="width:100%; padding:5px; border-radius:4px; border:1px solid #ddd;">
@@ -4139,6 +4191,226 @@ function resetUploadBtn(td, tableId) {
             alert('Error al guardar datos: ' + e.message);
         }
     }
+    </script>
+
+    <!-- Modal de Ayuda Experta por Aspecto a Evaluar (Acuerdo 01/2025) -->
+    <div id="aspectHelpModal" class="aspect-help-overlay" onclick="if(event.target===this) closeAspectHelpModal()">
+        <div class="aspect-help-modal" role="dialog" aria-modal="true" aria-labelledby="aspectHelpTitle">
+            <div class="aspect-help-header">
+                <div>
+                    <h3 id="aspectHelpTitle">💡 Guía de Evidencias del Aspecto</h3>
+                    <div id="aspectHelpSubtitle" class="aspect-help-subtitle"></div>
+                </div>
+                <button type="button" class="aspect-help-close" onclick="closeAspectHelpModal()" title="Cerrar">✕</button>
+            </div>
+            <div id="aspectHelpBody" class="aspect-help-body">
+                <div style="text-align:center; padding:40px 20px; color:#64748b;">Cargando orientación experta...</div>
+            </div>
+            <div class="aspect-help-footer">
+                <button type="button" id="aspectHelpRegenBtn" class="btn-ghost" style="padding:7px 14px; font-size:0.82rem; border:1px solid #cbd5e1; border-radius:8px; cursor:pointer;" onclick="regenerateAspectHelp()">🔄 Regenerar guía con IA</button>
+                <div style="display:flex; gap:10px; align-items:center;">
+                    <a href="/encuestas.html" class="btn-ghost" style="padding:7px 14px; font-size:0.82rem; border:1px solid #c7d2fe; color:#3730a3; background:#eef2ff; border-radius:8px; text-decoration:none; font-weight:600;">📋 Módulo de Encuestas</a>
+                    <button type="button" class="btn-primary" style="padding:8px 18px; border-radius:8px; font-size:0.85rem;" onclick="closeAspectHelpModal()">Entendido</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    (function() {
+        let _currentHelpAspectId = null;
+
+        function _ahEscape(str) {
+            return String(str == null ? '' : str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        window.closeAspectHelpModal = function() {
+            const modal = document.getElementById('aspectHelpModal');
+            if (modal) modal.classList.remove('open');
+        };
+
+        window.copyAspectHelpQuestion = function(btn) {
+            const text = btn.getAttribute('data-q') || '';
+            if (!text) return;
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text).then(() => {
+                    const prev = btn.textContent;
+                    btn.textContent = '✓ Copiada';
+                    btn.style.background = '#dcfce7';
+                    btn.style.color = '#166534';
+                    setTimeout(() => {
+                        btn.textContent = prev;
+                        btn.style.background = '';
+                        btn.style.color = '';
+                    }, 1600);
+                });
+            }
+        };
+
+        function _renderGuide(guide, meta) {
+            const body = document.getElementById('aspectHelpBody');
+            if (!body) return;
+
+            const tipo = guide.tipo_aspecto || (guide.es_opinion ? 'Mixto (Documental + Opinión)' : 'Documental');
+            const isOpinion = Boolean(guide.es_opinion) || (Array.isArray(guide.preguntas_por_actor) && guide.preguntas_por_actor.length > 0);
+            const badgeClass = /opini|percep/i.test(tipo) && !/mixto/i.test(tipo) ? 'opinion' : (/mixto/i.test(tipo) ? 'mixto' : 'doc');
+
+            let html = `
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+                    <span class="aspect-help-badge ${badgeClass}">📌 Naturaleza del Aspecto: ${_ahEscape(tipo)}</span>
+                    ${isOpinion ? '<span class="aspect-help-badge opinion">🗣️ Incluye componente de Opinión / Percepción</span>' : '<span class="aspect-help-badge doc">📁 Verificación Documental / Estadística</span>'}
+                </div>
+
+                <div class="aspect-help-section">
+                    <h5>📖 ¿Qué significa este aspecto a evaluar?</h5>
+                    <p style="margin:0; font-size:0.9rem; line-height:1.65; color:#334155;">${_ahEscape(guide.que_significa || '').replace(/\n/g, '<br>')}</p>
+                    ${guide.consejo_pares ? `<div style="margin-top:12px; padding:10px 14px; background:#eff6ff; border-left:4px solid #3b82f6; border-radius:6px; font-size:0.84rem; color:#1e3a8a;"><strong>🎯 Criterio de Pares Académicos (CNA):</strong> ${_ahEscape(guide.consejo_pares)}</div>` : ''}
+                </div>
+            `;
+
+            // Sección de Opinión y Redirección a Encuestas (destacada cuando aplica)
+            if (isOpinion) {
+                const actores = Array.isArray(guide.preguntas_por_actor) ? guide.preguntas_por_actor : [];
+                let actoresHtml = '';
+                actores.forEach(a => {
+                    const qs = Array.isArray(a.preguntas) ? a.preguntas : [];
+                    if (!qs.length) return;
+                    let qsHtml = qs.map(q => `
+                        <div class="aspect-help-q-item">
+                            <span>• ${_ahEscape(q)}</span>
+                            <button type="button" class="btn-copy-q" data-q="${_ahEscape(q)}" onclick="copyAspectHelpQuestion(this)">📋 Copiar</button>
+                        </div>
+                    `).join('');
+                    actoresHtml += `
+                        <div class="aspect-help-actor-card">
+                            <div class="aspect-help-actor-title">👥 Actor Evaluado: ${_ahEscape(a.actor || 'Comunidad Académica')}</div>
+                            ${a.enfoque ? `<div class="aspect-help-actor-focus">${_ahEscape(a.enfoque)}</div>` : ''}
+                            ${qsHtml}
+                        </div>
+                    `;
+                });
+
+                html += `
+                    <div class="aspect-help-opinion-box">
+                        <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:12px; margin-bottom:10px;">
+                            <div>
+                                <h5 style="margin:0 0 6px 0; font-size:1rem; color:#1e1b4b;">🗣️ Aspecto de Opinión / Percepción — Recomendación de Encuestas</h5>
+                                <p style="margin:0; font-size:0.86rem; color:#334155; line-height:1.55;">${_ahEscape(guide.recomendacion_encuesta || 'Este aspecto requiere medir la percepción de la comunidad académica mediante instrumentos de encuesta aplicados a los actores pertinentes.')}</p>
+                            </div>
+                            <a href="/encuestas.html" class="aspect-help-survey-btn">📋 Ir a crear esta encuesta en el Módulo de Encuestas →</a>
+                        </div>
+                        <div style="font-size:0.8rem; color:#4338ca; font-weight:600; margin-top:8px;">
+                            ✨ Ejemplos de preguntas sugeridas (escala Likert 1 a 5) acorde a cada actor evaluado:
+                        </div>
+                        ${actoresHtml}
+                    </div>
+                `;
+            }
+
+            // Sección de Ejemplos Amplios de Evidencias
+            const cats = Array.isArray(guide.ejemplos_evidencias) ? guide.ejemplos_evidencias : [];
+            if (cats.length) {
+                let catsHtml = cats.map(cat => {
+                    const items = Array.isArray(cat.items) ? cat.items : [];
+                    const cardsHtml = items.map(it => `
+                        <div class="aspect-help-ev-card">
+                            <strong>📄 ${_ahEscape(it.titulo || '')}</strong>
+                            <p>${_ahEscape(it.descripcion || '')}</p>
+                            ${it.formato_sugerido ? `<span class="aspect-help-fmt">Formato sugerido: ${_ahEscape(it.formato_sugerido)}</span>` : ''}
+                        </div>
+                    `).join('');
+                    return `
+                        <div class="aspect-help-ev-cat">
+                            <div class="aspect-help-ev-cat-title">${_ahEscape(cat.categoria || 'Evidencias sugeridas')}</div>
+                            <div class="aspect-help-ev-grid">${cardsHtml}</div>
+                        </div>
+                    `;
+                }).join('');
+
+                html += `
+                    <div class="aspect-help-section">
+                        <h5>🗂️ Ejemplos amplios de evidencias que sirven para este propósito</h5>
+                        ${catsHtml}
+                    </div>
+                `;
+            }
+
+            body.innerHTML = html;
+        }
+
+        window.openAspectHelpModal = async function(aspectId, forceRefresh) {
+            _currentHelpAspectId = String(aspectId);
+            const meta = (window._aspectHelpMeta && window._aspectHelpMeta[_currentHelpAspectId]) || null;
+            const modal = document.getElementById('aspectHelpModal');
+            const titleEl = document.getElementById('aspectHelpTitle');
+            const subEl = document.getElementById('aspectHelpSubtitle');
+            const bodyEl = document.getElementById('aspectHelpBody');
+            if (!modal || !meta) return;
+
+            titleEl.textContent = `💡 Ayuda — Aspecto ${meta.aspectNumber}: ${meta.aspectText}`;
+            subEl.textContent = `${meta.factorName ? meta.factorName + ' • ' : ''}Característica ${meta.charNumber}: ${meta.charName}`;
+            modal.classList.add('open');
+
+            const cacheKey = `aspect_help_v1_${_currentHelpAspectId}`;
+            if (!forceRefresh) {
+                try {
+                    const cached = sessionStorage.getItem(cacheKey);
+                    if (cached) {
+                        _renderGuide(JSON.parse(cached), meta);
+                        return;
+                    }
+                } catch(e) {}
+            }
+
+            bodyEl.innerHTML = `
+                <div style="text-align:center; padding:45px 20px; color:#475569;">
+                    <div style="font-size:2rem; margin-bottom:10px;">⏳</div>
+                    <div style="font-weight:700; color:#1e1b4b; margin-bottom:6px;">Analizando el Aspecto bajo el Modelo Acuerdo 01/2025 (CNA)...</div>
+                    <div style="font-size:0.85rem; color:#64748b;">Preparando explicación, catálogo de evidencias y preguntas de encuesta si aplica.</div>
+                </div>
+            `;
+
+            try {
+                const res = await authFetch('/api/evidences/aspect-help', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        inst_id: typeof getInstId === 'function' ? getInstId() : 1,
+                        aspect_id: meta.aspectId,
+                        aspect_number: meta.aspectNumber,
+                        aspect_text: meta.aspectText,
+                        char_number: meta.charNumber,
+                        char_name: meta.charName,
+                        factor_name: meta.factorName
+                    })
+                });
+                const data = await res.json();
+                if (data.status === 'success' && data.guide) {
+                    try { sessionStorage.setItem(cacheKey, JSON.stringify(data.guide)); } catch(e) {}
+                    _renderGuide(data.guide, meta);
+                } else {
+                    bodyEl.innerHTML = `<div style="padding:24px; background:#fef2f2; border:1px solid #fecaca; border-radius:10px; color:#991b1b;">⚠️ ${_ahEscape(data.message || 'No se pudo generar la guía. Intenta nuevamente.')}</div>`;
+                }
+            } catch(err) {
+                bodyEl.innerHTML = `<div style="padding:24px; background:#fef2f2; border:1px solid #fecaca; border-radius:10px; color:#991b1b;">⚠️ Error de conexión al consultar la guía: ${_ahEscape(err.message)}</div>`;
+            }
+        };
+
+        window.regenerateAspectHelp = function() {
+            if (_currentHelpAspectId) {
+                window.openAspectHelpModal(_currentHelpAspectId, true);
+            }
+        };
+
+        document.addEventListener('keydown', function(e) {
+            if (e.key === 'Escape') window.closeAspectHelpModal();
+        });
+    })();
     </script>
 
     <script src="{{ url_for('static', filename='permissions_enforcer.js') }}"></script>

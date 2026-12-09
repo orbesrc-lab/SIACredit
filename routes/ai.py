@@ -2171,3 +2171,104 @@ def handle_rrc_report():
     except Exception as e:
         print("Error fetching RRC report:", e)
         return jsonify({})
+
+
+@ai_bp.route('/api/evidences/aspect-help', methods=['POST'])
+def get_aspect_evidence_help():
+    """Genera una guía experta CNA (Acuerdo 01/2025) para un Aspecto a Evaluar:
+    explicación, ejemplos amplios de evidencias y, si aplica opinión/percepción,
+    recomendación de encuestas con preguntas concretas por actor."""
+    data = request.get_json(silent=True) or {}
+    inst_id = data.get('inst_id') or get_active_inst_id()
+    factor_name = (data.get('factor_name') or '').strip()
+    char_number = (data.get('char_number') or '').strip()
+    char_name = (data.get('char_name') or '').strip()
+    aspect_number = data.get('aspect_number') or ''
+    aspect_text = (data.get('aspect_text') or '').strip()
+
+    if not aspect_text:
+        return jsonify({"status": "error", "message": "Falta el texto del aspecto a evaluar."}), 400
+
+    system_prompt = """Eres un Par Académico Senior del Consejo Nacional de Acreditación (CNA) de Colombia, experto en el Modelo de Acreditación en Alta Calidad (Acuerdo 01 de 2025 del CESU, Decreto 1330 de 2019 y Decreto 0529 de 2024).
+Tu misión es orientar con total claridad, rigor y pragmatismo a los equipos de autoevaluación institucional sobre un Aspecto a Evaluar específico.
+
+REGLAS CRÍTICAS:
+1. Responde ÚNICAMENTE con un objeto JSON válido (sin texto adicional fuera del JSON).
+2. Explica claramente qué significa el aspecto y qué verifican los pares académicos en visita.
+3. Ejemplifica AMPLIAMENTE qué documentos, registros, actos administrativos, reportes o soportes concretos sirven como evidencia (al menos 4 categorías con 2 a 3 ejemplos específicos cada una, nombrando documentos reales de IES en Colombia).
+4. Determina con precisión si el aspecto es de OPINIÓN / PERCEPCIÓN o MIXTO (por ejemplo: apropiación, satisfacción, reconocimiento, pertinencia percibida, clima, valoración de la comunidad académica, efectividad percibida, visibilidad, comunicación, bienestar, etc.).
+   - Si el aspecto involucra percepción u opinión de la comunidad académica (total o parcialmente), establece `"es_opinion": true` y redacta preguntas concretas, medibles en escala Likert (1 a 5), organizadas por los actores evaluados que apliquen (Estudiantes, Docentes, Directivos y Administrativos, Egresados, Sector Externo / Empleadores), con 2 a 3 preguntas claras por cada actor pertinente.
+   - Si el aspecto es estrictamente documental/estadístico, establece `"es_opinion": false`, deja `"preguntas_por_actor": []` y en `"recomendacion_encuesta"` indica brevemente que es un aspecto de verificación documental/estadística y no requiere encuesta de opinión obligatoria.
+
+ESQUEMA JSON EXACTO:
+{
+  "tipo_aspecto": "Documental | Estadístico | De Opinión / Percepción | Mixto (Documental + Opinión)",
+  "es_opinion": true,
+  "que_significa": "Explicación clara y estructurada de qué evalúa el CNA en este aspecto, su alcance bajo el Acuerdo 01 de 2025 y qué revisan los pares académicos.",
+  "consejo_pares": "Recomendación práctica clave para presentar evidencias sólidas y evitar hallazgos frecuentes.",
+  "ejemplos_evidencias": [
+    {
+      "categoria": "Nombre de la categoría (ej. Normativa y Actos Administrativos)",
+      "items": [
+        {
+          "titulo": "Nombre concreto del documento o soporte",
+          "descripcion": "Qué demuestra exactamente este documento y qué elementos clave debe incluir (fechas, firmas, trazabilidad, vigencias).",
+          "formato_sugerido": "Ej. PDF firmado / Acta / Excel / Informe BI"
+        }
+      ]
+    }
+  ],
+  "recomendacion_encuesta": "Explicación de por qué este aspecto requiere medición de opinión mediante encuestas a la comunidad académica y cómo cruzar esos resultados con las evidencias documentales.",
+  "preguntas_por_actor": [
+    {
+      "actor": "Estudiantes | Docentes | Directivos y Administrativos | Egresados | Sector Externo / Empleadores",
+      "enfoque": "Qué dimensión específica se busca medir con este actor.",
+      "preguntas": [
+        "Pregunta concreta redactada en español lista para escala Likert (1 = Totalmente en desacuerdo a 5 = Totalmente de acuerdo)."
+      ]
+    }
+  ]
+}"""
+
+    user_prompt = f"""Analiza el siguiente Aspecto a Evaluar del Modelo de Acreditación (Acuerdo 01 de 2025 del CESU):
+
+- Factor: {factor_name or 'No especificado'}
+- Característica {char_number}: {char_name or 'No especificada'}
+- Aspecto {aspect_number}: {aspect_text}
+
+Genera la guía completa en formato JSON estricto cumpliendo todas las reglas."""
+
+    try:
+        raw = call_ai(
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt}
+            ],
+            max_tokens=3200,
+            temperature=0.35,
+            inst_id=inst_id
+        )
+
+        cleaned = (raw or '').strip()
+        cleaned = re.sub(r'^```(?:json)?\s*', '', cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r'\s*```$', '', cleaned)
+        start_idx = cleaned.find('{')
+        end_idx = cleaned.rfind('}')
+        if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
+            cleaned = cleaned[start_idx:end_idx + 1]
+
+        try:
+            parsed = json.loads(cleaned)
+        except json.JSONDecodeError:
+            # Remove trailing commas before } or ] and retry
+            cleaned_fixed = re.sub(r',\s*([}\]])', r'\1', cleaned)
+            parsed = json.loads(cleaned_fixed)
+
+        return jsonify({"status": "success", "guide": parsed})
+    except Exception as e:
+        print(f"Error generating aspect help: {e}")
+        return jsonify({
+            "status": "error",
+            "message": f"No se pudo generar la guía con IA en este momento: {str(e)}"
+        }), 500
+
