@@ -3381,26 +3381,46 @@
             }
         }
 
+        function togglePdiPanel(panelId, chevId) {
+            const el = document.getElementById(panelId);
+            const ch = document.getElementById(chevId);
+            if (!el) return;
+            const isOpen = el.style.display !== 'none';
+            el.style.display = isOpen ? 'none' : 'block';
+            if (ch) ch.textContent = isOpen ? '▸' : '▾';
+        }
+
         function assignAxisResponsible(axIdx, respVal) {
             if (!pdiParsedState || !pdiParsedState.axes[axIdx]) return;
             const ax = pdiParsedState.axes[axIdx];
-            (ax.strategies || []).forEach(st => {
-                (st.general_objectives || []).forEach(go => {
-                    (go.specific_objectives || []).forEach(so => {
-                        (so.activities || []).forEach(act => { act.responsible = respVal; });
+            ax._selected_responsible = respVal;
+            (ax.strategies || []).forEach((st, stIdx) => {
+                (st.general_objectives || []).forEach((go, goIdx) => {
+                    go._selected_responsible = respVal;
+                    const pSel = document.getElementById(`pdi_proj_resp_${axIdx}_${stIdx}_${goIdx}`);
+                    if (pSel) pSel.value = respVal;
+                    (go.specific_objectives || []).forEach((so, soIdx) => {
+                        (so.activities || []).forEach((act, actIdx) => {
+                            act.responsible = respVal;
+                            const aSel = document.getElementById(`pdi_act_resp_${axIdx}_${stIdx}_${goIdx}_${soIdx}_${actIdx}`);
+                            if (aSel) aSel.value = respVal;
+                        });
                     });
                 });
             });
-            renderPdiPreview();
         }
 
         function assignProjectResponsible(axIdx, stIdx, goIdx, respVal) {
             try {
                 const go = pdiParsedState.axes[axIdx].strategies[stIdx].general_objectives[goIdx];
-                (go.specific_objectives || []).forEach(so => {
-                    (so.activities || []).forEach(act => { act.responsible = respVal; });
+                go._selected_responsible = respVal;
+                (go.specific_objectives || []).forEach((so, soIdx) => {
+                    (so.activities || []).forEach((act, actIdx) => {
+                        act.responsible = respVal;
+                        const aSel = document.getElementById(`pdi_act_resp_${axIdx}_${stIdx}_${goIdx}_${soIdx}_${actIdx}`);
+                        if (aSel) aSel.value = respVal;
+                    });
                 });
-                renderPdiPreview();
             } catch (e) {}
         }
 
@@ -3430,7 +3450,7 @@
 
             document.getElementById('pdiPreviewBanner').innerHTML = `
                 <strong>✅ Plan Estructurado Fielmente: ${escHtml(meta.nombre_plan || 'Plan de Desarrollo')}</strong> (${meta.anio_inicio || ''} - ${meta.anio_fin || ''})<br>
-                <span>Detectados: <strong>${pdiParsedState.axes.length} Ejes</strong> · <strong>${totalSt} Estrategias</strong> · <strong>${totalGo} Proyectos (Obj. Generales)</strong> · <strong>${totalSo} Obj. Específicos (máx. 3/proyecto)</strong> · <strong>${totalAct} Actividades Secuenciales (máx. 3/OE)</strong>. Haz clic en cada eje o proyecto para revisar y asignar responsables.</span>
+                <span>Detectados: <strong>${pdiParsedState.axes.length} Ejes</strong> · <strong>${totalSt} Estrategias</strong> · <strong>${totalGo} Proyectos (Obj. Generales)</strong> · <strong>${totalSo} Obj. Específicos (máx. 3/proyecto)</strong> · <strong>${totalAct} Actividades Secuenciales (máx. 3/OE)</strong>. Haz clic en cada eje o proyecto para expandir y asigna responsables.</span>
             `;
 
             const container = document.getElementById('pdiPreviewContainer');
@@ -3474,7 +3494,7 @@
                                             </div>
                                             <div>
                                                 <label style="font-size:0.68rem; color:#64748b; display:block;">Responsable (Usuario)</label>
-                                                <select onchange="updatePdiActField(${axIdx},${stIdx},${goIdx},${soIdx},${actIdx},'responsible',this.value)" style="width:100%; padding:4px; border:1px solid #cbd5e1; border-radius:5px;">
+                                                <select id="pdi_act_resp_${axIdx}_${stIdx}_${goIdx}_${soIdx}_${actIdx}" onchange="updatePdiActField(${axIdx},${stIdx},${goIdx},${soIdx},${actIdx},'responsible',this.value)" style="width:100%; padding:4px; border:1px solid #cbd5e1; border-radius:5px;">
                                                     ${buildPdiUserOptionsHtml(curResp)}
                                                 </select>
                                                 ${sugResp ? `<div style="font-size:0.66rem; color:#64748b; margin-top:2px;">Ref. PDI: ${escHtml(sugResp)}</div>` : ''}
@@ -3494,46 +3514,56 @@
                             `;
                         });
 
+                        const pBodyId = `pdi_proj_body_${axIdx}_${stIdx}_${goIdx}`;
+                        const pChevId = `pdi_proj_chev_${axIdx}_${stIdx}_${goIdx}`;
                         projectsHtml += `
-                            <details style="background:#fff; border:1px solid #cbd5e1; border-radius:9px; padding:10px 12px; margin-bottom:8px;">
-                                <summary style="cursor:pointer; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; list-style:none;">
-                                    <div style="flex:1; min-width:240px;">
+                            <div style="background:#fff; border:1px solid #cbd5e1; border-radius:9px; padding:10px 12px; margin-bottom:8px;">
+                                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                                    <div onclick="togglePdiPanel('${pBodyId}','${pChevId}')" style="flex:1; min-width:240px; cursor:pointer;">
                                         <span style="font-size:0.68rem; background:#f3e8ff; color:#6d28d9; padding:2px 7px; border-radius:10px; font-weight:700;">${escHtml(st.description || 'Estrategia')}</span>
-                                        <div style="font-size:0.84rem; font-weight:700; color:#064e3b; margin-top:3px;">🚀 Proyecto ${axProjCount}: ${escHtml(go.description || '')}</div>
+                                        <div style="font-size:0.84rem; font-weight:700; color:#064e3b; margin-top:3px;">
+                                            <span id="${pChevId}" style="margin-right:4px; color:#4f46e5;">▸</span>🚀 Proyecto ${axProjCount}: ${escHtml(go.description || '')}
+                                        </div>
                                         <div style="font-size:0.72rem; color:#64748b;">${soList.length} Obj. Específicos · ${projActsCount} Actividades secuenciales</div>
                                     </div>
-                                    <div onclick="event.stopPropagation();" style="min-width:200px;">
-                                        <select onchange="if(this.value) assignProjectResponsible(${axIdx},${stIdx},${goIdx},this.value)" style="width:100%; padding:4px 7px; border:1px solid #94a3b8; border-radius:6px; font-size:0.74rem;">
-                                            ${buildPdiUserOptionsHtml('')}
+                                    <div style="min-width:210px;">
+                                        <label style="font-size:0.66rem; font-weight:700; color:#64748b; display:block;">Responsable del proyecto:</label>
+                                        <select id="pdi_proj_resp_${axIdx}_${stIdx}_${goIdx}" onchange="assignProjectResponsible(${axIdx},${stIdx},${goIdx},this.value)" style="width:100%; padding:5px 7px; border:1px solid #94a3b8; border-radius:6px; font-size:0.75rem; background:#fff;">
+                                            ${buildPdiUserOptionsHtml(go._selected_responsible || '')}
                                         </select>
                                     </div>
-                                </summary>
-                                <div style="margin-top:10px; padding-top:8px; border-top:1px solid #f1f5f9;">
+                                </div>
+                                <div id="${pBodyId}" style="display:none; margin-top:10px; padding-top:8px; border-top:1px solid #f1f5f9;">
                                     ${sosHtml}
                                 </div>
-                            </details>
+                            </div>
                         `;
                     });
                 });
 
+                const axBodyId = `pdi_ax_body_${axIdx}`;
+                const axChevId = `pdi_ax_chev_${axIdx}`;
+                const axOpen = axIdx === 0;
                 return `
-                    <details ${axIdx === 0 ? 'open' : ''} style="background:#f8fafc; border:1.5px solid #cbd5e1; border-radius:12px; padding:14px; margin-bottom:12px;">
-                        <summary style="cursor:pointer; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; list-style:none;">
-                            <div style="flex:1; min-width:260px;">
-                                <div style="font-size:0.95rem; font-weight:800; color:#1e3a8a;">🗂️ ${escHtml(ax.name || 'Eje')}</div>
+                    <div style="background:#f8fafc; border:1.5px solid #cbd5e1; border-radius:12px; padding:14px; margin-bottom:12px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                            <div onclick="togglePdiPanel('${axBodyId}','${axChevId}')" style="flex:1; min-width:260px; cursor:pointer;">
+                                <div style="font-size:0.95rem; font-weight:800; color:#1e3a8a;">
+                                    <span id="${axChevId}" style="margin-right:6px;">${axOpen ? '▾' : '▸'}</span>🗂️ ${escHtml(ax.name || 'Eje')}
+                                </div>
                                 <div style="font-size:0.76rem; color:#475569;"><strong>${axProjCount} proyectos</strong> · <strong>${axActCount} actividades</strong> · ${escHtml((ax.description || '').substring(0, 120))}</div>
                             </div>
-                            <div onclick="event.stopPropagation();" style="min-width:220px;">
+                            <div style="min-width:230px;">
                                 <label style="font-size:0.68rem; font-weight:700; color:#475569; display:block;">Asignar responsable a todo el eje:</label>
-                                <select onchange="if(this.value) assignAxisResponsible(${axIdx}, this.value)" style="width:100%; padding:5px 8px; border:1px solid #94a3b8; border-radius:6px; font-size:0.76rem;">
-                                    ${buildPdiUserOptionsHtml('')}
+                                <select id="pdi_ax_resp_${axIdx}" onchange="assignAxisResponsible(${axIdx}, this.value)" style="width:100%; padding:5px 8px; border:1px solid #94a3b8; border-radius:6px; font-size:0.76rem; background:#fff;">
+                                    ${buildPdiUserOptionsHtml(ax._selected_responsible || '')}
                                 </select>
                             </div>
-                        </summary>
-                        <div style="margin-top:12px; padding-top:10px; border-top:1px solid #e2e8f0;">
+                        </div>
+                        <div id="${axBodyId}" style="display:${axOpen ? 'block' : 'none'}; margin-top:12px; padding-top:10px; border-top:1px solid #e2e8f0;">
                             ${projectsHtml || '<div style="font-size:0.8rem; color:#94a3b8;">Sin proyectos detectados en este eje.</div>'}
                         </div>
-                    </details>
+                    </div>
                 `;
             }).join('');
         }
