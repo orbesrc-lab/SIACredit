@@ -615,7 +615,10 @@
                         <h1>Planificación Estratégica y Control</h1>
                         <p>Gestiona ejes, estrategias DOFA, objetivos y actividades de tu institución de forma estructurada</p>
                     </div>
-                    <div style="display:flex; gap:10px;">
+                    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                    <button class="btn-gantt" style="background:linear-gradient(135deg,#2563eb,#4f46e5); box-shadow:0 4px 14px rgba(79,70,229,0.35);" onclick="openPdiImportModal()">
+                        <i class="fas fa-file-import"></i> Importar Plan de Desarrollo (IA)
+                    </button>
                     <button class="btn-gantt" style="background:#8b5cf6;" onclick="openReportsDashboard()">
                         <i class="fas fa-chart-pie"></i> Reportes Financieros
                     </button>
@@ -692,6 +695,142 @@
                 <div style="border-top: 1px solid #e2e8f0; padding-top: 15px;">
                     <input type="file" id="evidenceFile" class="form-control" style="margin-bottom: 10px;">
                     <button class="btn-save" onclick="uploadEvidence()" style="width: 100%;">Subir Evidencia</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Modal Importar Plan de Desarrollo con IA (PDF / Excel / Word) -->
+        <div id="pdiImportModal" class="modal">
+            <div class="modal-content" style="max-width: 920px; width: 95%;">
+                <div class="modal-header-row">
+                    <div>
+                        <div class="modal-title"><i class="fas fa-wand-magic-sparkles" style="color:#4f46e5; margin-right:8px;"></i>Importar Plan de Desarrollo Institucional con IA</div>
+                        <div style="font-size:0.78rem; color:#64748b; margin-top:2px;">Sube un PDF, Excel (.xlsx/.xls) o Word (.docx) aprobado y la IA lo estructurará en Ejes, Estrategias, Objetivos, Actividades, Fechas, Metas Anuales y Responsables.</div>
+                    </div>
+                    <button class="modal-close-btn" onclick="closePdiImportModal()" title="Cerrar">✕</button>
+                </div>
+
+                <!-- Paso 1: Subir documento -->
+                <div id="pdiStep1">
+                    <div class="form-row">
+                        <div class="form-group" style="flex:2;">
+                            <label>Nombre Oficial del Plan de Desarrollo</label>
+                            <input type="text" id="pdi_plan_name" placeholder="Ej. Plan de Desarrollo Institucional 2026 - 2030">
+                        </div>
+                        <div class="form-group">
+                            <label>Año Inicio</label>
+                            <input type="number" id="pdi_anio_inicio" value="2026" min="2020" max="2045">
+                        </div>
+                        <div class="form-group">
+                            <label>Año Fin</label>
+                            <input type="number" id="pdi_anio_fin" value="2030" min="2020" max="2050">
+                        </div>
+                    </div>
+
+                    <div class="form-group" style="background:#eff6ff; border:1px solid #bfdbfe; padding:12px 14px; border-radius:10px;">
+                        <label style="display:flex; align-items:center; gap:8px; margin:0; cursor:pointer; color:#1e3a8a;">
+                            <input type="checkbox" id="pdi_inherit_inst" checked style="width:auto; accent-color:#2563eb;">
+                            <span><strong>Herencia Institucional:</strong> Marcar estos proyectos como estratégicos institucionales para que se hereden automáticamente a los programas y dependencias.</span>
+                        </label>
+                    </div>
+
+                    <div class="form-group">
+                        <label><i class="fas fa-cloud-upload-alt" style="color:#2563eb;"></i> Archivo del Plan de Desarrollo (PDF, Excel .xlsx/.xls, Word .docx)</label>
+                        <input type="file" id="pdi_file_input" accept=".pdf,.xlsx,.xls,.docx,.doc,.txt,.csv">
+                    </div>
+
+                    <div class="form-group">
+                        <label>O pega aquí el texto / resumen del Plan de Desarrollo (opcional si subes archivo)</label>
+                        <textarea id="pdi_direct_text" rows="4" placeholder="Puedes pegar ejes, objetivos, metas, fechas y proyectos si no tienes el archivo a la mano..."></textarea>
+                    </div>
+
+                    <div id="pdiAnalyzeStatus" style="display:none; padding:14px; border-radius:10px; background:#f5f3ff; border:1px solid #ddd6fe; color:#4c1d95; font-size:0.86rem; font-weight:600; margin-bottom:10px;">
+                        <i class="fas fa-spinner fa-spin" style="margin-right:8px;"></i> Analizando documento con IA y construyendo la estructura de Ejes, Estrategias, Objetivos, Metas y Fechas... (puede tomar 20-45 segundos)
+                    </div>
+
+                    <div class="modal-footer">
+                        <button class="btn-cancel" onclick="closePdiImportModal()">Cancelar</button>
+                        <button class="btn-save" id="btnAnalyzePdi" onclick="analyzePdiWithAI()" style="background:linear-gradient(135deg,#4f46e5,#7c3aed);">
+                            <i class="fas fa-robot" style="margin-right:6px;"></i>Analizar y Estructurar con IA
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Paso 2: Vista Previa Editable y Asignación de Responsables -->
+                <div id="pdiStep2" style="display:none;">
+                    <div id="pdiPreviewBanner" style="background:#f0fdf4; border:1px solid #86efac; border-radius:10px; padding:12px 16px; margin-bottom:14px; font-size:0.84rem; color:#166534;"></div>
+                    <div id="pdiPreviewContainer" style="max-height:52vh; overflow-y:auto; padding-right:4px;"></div>
+                    <div class="modal-footer">
+                        <button class="btn-cancel" onclick="backToPdiStep1()"><i class="fas fa-arrow-left" style="margin-right:5px;"></i>Volver</button>
+                        <button class="btn-save" id="btnCommitPdi" onclick="commitPdiPlan()" style="background:linear-gradient(135deg,#059669,#10b981);">
+                            <i class="fas fa-check-circle" style="margin-right:6px;"></i>Confirmar e Integrar al Plan
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Modal Control y Evaluación Anual de Metas Estratégicas -->
+        <div id="annualTrackModal" class="modal">
+            <div class="modal-content" style="max-width: 720px; width: 94%;">
+                <div class="modal-header-row">
+                    <div>
+                        <div class="modal-title"><i class="fas fa-calendar-check" style="color:#059669; margin-right:8px;"></i>Control y Evaluación Anual de Metas</div>
+                        <div id="annualActTitle" style="font-size:0.8rem; color:#475569; margin-top:3px; font-weight:600;"></div>
+                    </div>
+                    <button class="modal-close-btn" onclick="document.getElementById('annualTrackModal').classList.remove('open')" title="Cerrar">✕</button>
+                </div>
+
+                <!-- Indicador de Completitud en Vivo -->
+                <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:14px 16px; margin-bottom:16px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                        <span style="font-size:0.84rem; font-weight:700; color:#1e293b;">Indicador de Completitud Acumulada</span>
+                        <span id="annualCompletitudBadge" style="font-size:0.84rem; font-weight:800; padding:3px 12px; border-radius:20px; background:#fef3c7; color:#92400e;">0%</span>
+                    </div>
+                    <div style="width:100%; height:10px; background:#e2e8f0; border-radius:999px; overflow:hidden;">
+                        <div id="annualCompletitudBar" style="width:0%; height:100%; background:linear-gradient(90deg,#3b82f6,#10b981); transition:width 0.25s;"></div>
+                    </div>
+                    <div id="annualCompletitudDetail" style="font-size:0.76rem; color:#64748b; margin-top:6px;"></div>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Meta Total del Proyecto</label>
+                        <input type="number" step="any" id="at_meta_total" value="100" oninput="recalcAnnualModalLive()">
+                    </div>
+                    <div class="form-group">
+                        <label>Unidad</label>
+                        <input type="text" id="at_unidad" value="%" placeholder="%, #, informes..." oninput="recalcAnnualModalLive()">
+                    </div>
+                    <div class="form-group">
+                        <label>Año Inicio</label>
+                        <input type="number" id="at_anio_inicio" value="2026" onchange="rebuildAnnualYearsRows()">
+                    </div>
+                    <div class="form-group">
+                        <label>Año Fin</label>
+                        <input type="number" id="at_anio_fin" value="2030" onchange="rebuildAnnualYearsRows()">
+                    </div>
+                </div>
+
+                <div style="overflow-x:auto; margin-top:6px;">
+                    <table style="width:100%; border-collapse:collapse; font-size:0.83rem;">
+                        <thead>
+                            <tr style="background:#1e293b; color:#fff;">
+                                <th style="padding:8px 10px; text-align:left;">Año</th>
+                                <th style="padding:8px 10px; text-align:left; width:120px;">Meta Anual</th>
+                                <th style="padding:8px 10px; text-align:left; width:120px;">Logrado</th>
+                                <th style="padding:8px 10px; text-align:left;">Observaciones / Evidencia de Evaluación</th>
+                            </tr>
+                        </thead>
+                        <tbody id="annualYearsTbody"></tbody>
+                    </table>
+                </div>
+
+                <div class="modal-footer">
+                    <button class="btn-cancel" onclick="document.getElementById('annualTrackModal').classList.remove('open')">Cancelar</button>
+                    <button class="btn-save" id="btnSaveAnnualTrack" onclick="saveAnnualTracking()" style="background:linear-gradient(135deg,#059669,#10b981);">
+                        <i class="fas fa-save" style="margin-right:6px;"></i>Guardar Evaluación Anual
+                    </button>
                 </div>
             </div>
         </div>
@@ -1263,7 +1402,7 @@
                                     </div>
                                 </div>
                                 <div class="config-hub-card-footer">
-                                    <span class="config-badge" style="background: #e0f2fe; color: #0369a1;">Eje Estratégico</span>
+                                    <span class="config-badge" style="background: #e0f2fe; color: #0369a1;">Eje Estratégico · ${axis.completitud_pct || 0}%</span>
                                     <span style="font-weight: 600; font-size: 0.82rem; color: #3b82f6;">Ver Estrategias →</span>
                                 </div>
                             </div>`;
@@ -1299,7 +1438,10 @@
                                     </div>
                                 </div>
                                 <div class="config-hub-card-footer">
-                                    <span class="config-badge" style="background: #f3e8ff; color: #7e22ce;">${strat.quadrant || 'MANUAL'}</span>
+                                    <div style="display:flex; gap:5px; flex-wrap:wrap;">
+                                        <span class="config-badge" style="background: #f3e8ff; color: #7e22ce;">${strat.quadrant || 'MANUAL'} · ${strat.completitud_pct || 0}%</span>
+                                        ${strat.inherited ? `<span class="config-badge" style="background:#dbeafe; color:#1e40af;" title="Proyecto estratégico heredado del Plan Institucional">🏛️ Heredado</span>` : ''}
+                                    </div>
                                     <span style="font-weight: 600; font-size: 0.82rem; color: #8b5cf6;">Ver Obj. Generales →</span>
                                 </div>
                             </div>`;
@@ -1430,11 +1572,29 @@
                                         <div style="margin-bottom:4px; color:#475569;"><i class="far fa-calendar-alt" style="width:16px;"></i> ${a.start_date ? a.start_date.substring(0,10) : 'N/A'} → ${a.end_date ? a.end_date.substring(0,10) : 'N/A'}</div>
                                         ${a.financial_budget ? `<div style="margin-bottom:4px; color:#10b981;"><i class="fas fa-coins" style="width:16px;"></i> $${Number(a.financial_budget).toLocaleString('es-CO')}</div>` : ''}
                                     </div>
-                                    <div style="display:flex; gap:6px; margin-bottom:12px; flex-wrap:wrap;">
+                                    <div style="display:flex; gap:6px; margin-bottom:10px; flex-wrap:wrap;">
+                                        <button class="btn-action" style="color:#4f46e5; border: 1px solid #c7d2fe; font-size:0.75rem; padding:5px 9px; border-radius:6px; background:#eef2ff;" onclick="openAnnualTrackModal(${a.id})" title="Evaluar metas anuales y completitud">📊 Control Anual</button>
                                         <button class="btn-action" style="color:#0ea5e9; border: 1px solid #bae6fd; font-size:0.75rem; padding:5px 9px; border-radius:6px; background:#f0f9ff;" onclick="openAlertsModal(${a.id})" title="Control y Alertas">🔔 Alertas</button>
                                         <button class="btn-action" style="color:#d97706; border: 1px solid #fde68a; font-size:0.75rem; padding:5px 9px; border-radius:6px; background:#fffbeb;" onclick="openEvidencesModal(${a.id})" title="Evidencias">📎 Evidencias</button>
                                         <button class="btn-action" style="color:#059669; border: 1px solid #a7f3d0; font-size:0.75rem; padding:5px 9px; border-radius:6px; background:#ecfdf5;" onclick="openFinanceModal(${a.id})" title="Hoja Financiera">💰 Financiero</button>
                                     </div>
+                                    ${(() => {
+                                        const pct = Number(a.completitud_pct || 0);
+                                        const isDone = pct >= 100 || a.status === 'Completado';
+                                        const barColor = isDone ? '#10b981' : (pct >= 50 ? '#3b82f6' : '#f59e0b');
+                                        const hasAnnual = !!(a.annual_tracking && a.annual_tracking.is_strategic);
+                                        return `
+                                            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:8px 10px; margin-bottom:10px;">
+                                                <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.73rem; margin-bottom:4px;">
+                                                    <span style="font-weight:700; color:#334155;">${hasAnnual ? '⭐ Estratégico · ' : ''}Completitud</span>
+                                                    <span style="font-weight:800; color:${isDone ? '#059669' : '#1e40af'};">${isDone ? '✅ META ALCANZADA (100%)' : pct + '%'}</span>
+                                                </div>
+                                                <div style="width:100%; height:6px; background:#e2e8f0; border-radius:999px; overflow:hidden;">
+                                                    <div style="width:${Math.min(100, pct)}%; height:100%; background:${barColor};"></div>
+                                                </div>
+                                            </div>
+                                        `;
+                                    })()}
                                     <div style="display:flex; gap:6px; flex-wrap:wrap;">
                                         <button style="background:#eff6ff; color:#1d4ed8; border: 1.5px solid #bfdbfe; font-size:0.78rem; padding:6px 12px; border-radius:7px; cursor:pointer; font-weight:600; display:flex; align-items:center; gap:5px;" onclick="editNodeById('${aKey}', event)"><i class="fas fa-pencil-alt"></i> Editar</button>
                                         <button style="background:#fee2e2; color:#dc2626; border: 1.5px solid #fecaca; font-size:0.78rem; padding:6px 12px; border-radius:7px; cursor:pointer; font-weight:600; display:flex; align-items:center; gap:5px;" onclick="deleteNode('activity', ${a.id}, event)"><i class="fas fa-trash"></i> Eliminar</button>
@@ -2304,6 +2464,363 @@
                 const ps = document.getElementById('print-override');
                 if(ps) ps.remove();
             }, 1000);
+        }
+
+        // ============================================================
+        // IMPORTADOR IA DE PLAN DE DESARROLLO + CONTROL ANUAL DE METAS
+        // ============================================================
+        let pdiParsedState = null;
+        let currentAnnualActId = null;
+
+        function openPdiImportModal() {
+            pdiParsedState = null;
+            document.getElementById('pdiStep1').style.display = 'block';
+            document.getElementById('pdiStep2').style.display = 'none';
+            document.getElementById('pdiAnalyzeStatus').style.display = 'none';
+            document.getElementById('pdi_file_input').value = '';
+            document.getElementById('pdiImportModal').classList.add('open');
+        }
+
+        function closePdiImportModal() {
+            document.getElementById('pdiImportModal').classList.remove('open');
+        }
+
+        function backToPdiStep1() {
+            document.getElementById('pdiStep2').style.display = 'none';
+            document.getElementById('pdiStep1').style.display = 'block';
+        }
+
+        function buildPdiUserOptionsHtml(selectedVal) {
+            let opts = `<option value="">-- Seleccionar Responsable (Líder / Operativo) --</option>`;
+            (institutionUsers || []).forEach(u => {
+                const label = u.name ? `${u.name} (${u.role})` : `${u.email} (${u.role})`;
+                const val = u.email || u.name;
+                const sel = (selectedVal && (val === selectedVal || u.name === selectedVal)) ? 'selected' : '';
+                opts += `<option value="${escHtml(val)}" ${sel}>${escHtml(label)}</option>`;
+            });
+            if (selectedVal && !(institutionUsers || []).some(u => u.email === selectedVal || u.name === selectedVal)) {
+                opts += `<option value="${escHtml(selectedVal)}" selected>${escHtml(selectedVal)} (Sugerido PDI)</option>`;
+            }
+            return opts;
+        }
+
+        async function analyzePdiWithAI() {
+            const fileInput = document.getElementById('pdi_file_input');
+            const directText = document.getElementById('pdi_direct_text').value.trim();
+            if ((!fileInput.files || !fileInput.files.length) && directText.length < 40) {
+                alert('Por favor sube un archivo PDF/Excel/Word del Plan de Desarrollo o pega el texto del plan.');
+                return;
+            }
+            const btn = document.getElementById('btnAnalyzePdi');
+            const statusBox = document.getElementById('pdiAnalyzeStatus');
+            btn.disabled = true;
+            statusBox.style.display = 'block';
+
+            const fd = new FormData();
+            fd.append('inst_id', getInstId());
+            fd.append('plan_name', document.getElementById('pdi_plan_name').value.trim());
+            fd.append('anio_inicio', document.getElementById('pdi_anio_inicio').value || '2026');
+            fd.append('anio_fin', document.getElementById('pdi_anio_fin').value || '2030');
+            fd.append('direct_text', directText);
+            if (fileInput.files && fileInput.files[0]) {
+                fd.append('file', fileInput.files[0]);
+            }
+
+            try {
+                const res = await authFetch('/api/planning/import_pdi/analyze', { method: 'POST', body: fd });
+                const data = await res.json();
+                if (data.status === 'success' && Array.isArray(data.axes)) {
+                    pdiParsedState = {
+                        plan_meta: data.plan_meta || {},
+                        axes: data.axes
+                    };
+                    renderPdiPreview();
+                    document.getElementById('pdiStep1').style.display = 'none';
+                    document.getElementById('pdiStep2').style.display = 'block';
+                } else {
+                    alert('Error analizando el Plan de Desarrollo: ' + (data.message || 'Respuesta inválida'));
+                }
+            } catch (e) {
+                alert('Error de conexión al analizar el Plan de Desarrollo: ' + e);
+            } finally {
+                btn.disabled = false;
+                statusBox.style.display = 'none';
+            }
+        }
+
+        function assignAxisResponsible(axIdx, respVal) {
+            if (!pdiParsedState || !pdiParsedState.axes[axIdx]) return;
+            const ax = pdiParsedState.axes[axIdx];
+            (ax.strategies || []).forEach(st => {
+                (st.general_objectives || []).forEach(go => {
+                    (go.specific_objectives || []).forEach(so => {
+                        (so.activities || []).forEach(act => { act.responsible = respVal; });
+                    });
+                });
+            });
+            renderPdiPreview();
+        }
+
+        function updatePdiActField(axIdx, stIdx, goIdx, soIdx, actIdx, field, val) {
+            try {
+                const act = pdiParsedState.axes[axIdx].strategies[stIdx].general_objectives[goIdx].specific_objectives[soIdx].activities[actIdx];
+                act[field] = val;
+            } catch (e) {}
+        }
+
+        function renderPdiPreview() {
+            if (!pdiParsedState) return;
+            const meta = pdiParsedState.plan_meta || {};
+            let totalSt = 0, totalGo = 0, totalSo = 0, totalAct = 0;
+            (pdiParsedState.axes || []).forEach(ax => {
+                (ax.strategies || []).forEach(st => {
+                    totalSt++;
+                    (st.general_objectives || []).forEach(go => {
+                        totalGo++;
+                        (go.specific_objectives || []).forEach(so => {
+                            totalSo++;
+                            totalAct += (so.activities || []).length;
+                        });
+                    });
+                });
+            });
+
+            document.getElementById('pdiPreviewBanner').innerHTML = `
+                <strong>✅ Plan Estructurado: ${escHtml(meta.nombre_plan || 'Plan de Desarrollo')}</strong> (${meta.anio_inicio || ''} - ${meta.anio_fin || ''})<br>
+                <span>Detectados: <strong>${pdiParsedState.axes.length} Ejes</strong> · <strong>${totalSt} Estrategias</strong> · <strong>${totalGo} Obj. Generales</strong> · <strong>${totalSo} Obj. Específicos</strong> · <strong>${totalAct} Actividades/Proyectos</strong>. Asigna responsables (líderes/operativos) y confirma para integrar.</span>
+            `;
+
+            const container = document.getElementById('pdiPreviewContainer');
+            container.innerHTML = (pdiParsedState.axes || []).map((ax, axIdx) => {
+                let actsHtml = '';
+                (ax.strategies || []).forEach((st, stIdx) => {
+                    (st.general_objectives || []).forEach((go, goIdx) => {
+                        (go.specific_objectives || []).forEach((so, soIdx) => {
+                            (so.activities || []).forEach((act, actIdx) => {
+                                const curResp = act.responsible || act.responsible_suggested || '';
+                                actsHtml += `
+                                    <div style="background:#fff; border:1px solid #e2e8f0; border-radius:8px; padding:10px 12px; margin-bottom:8px;">
+                                        <div style="font-size:0.72rem; color:#6366f1; font-weight:700; margin-bottom:3px;">
+                                            Estrategia: ${escHtml(st.description || '')} › Obj. Esp.: ${escHtml(so.description || '')}
+                                        </div>
+                                        <div style="font-size:0.84rem; font-weight:700; color:#0f172a; margin-bottom:6px;">
+                                            ⚡ ${escHtml(act.description || '')}
+                                            ${act.is_strategic ? '<span style="background:#ede9fe; color:#5b21b6; padding:2px 7px; border-radius:10px; font-size:0.68rem; margin-left:6px;">⭐ Estratégico Anual</span>' : ''}
+                                        </div>
+                                        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:8px; font-size:0.78rem;">
+                                            <div>
+                                                <label style="font-size:0.7rem; color:#64748b; display:block;">Inicio</label>
+                                                <input type="date" value="${(act.start_date || '').substring(0,10)}" onchange="updatePdiActField(${axIdx},${stIdx},${goIdx},${soIdx},${actIdx},'start_date',this.value)" style="width:100%; padding:5px; border:1px solid #cbd5e1; border-radius:6px;">
+                                            </div>
+                                            <div>
+                                                <label style="font-size:0.7rem; color:#64748b; display:block;">Fin</label>
+                                                <input type="date" value="${(act.end_date || '').substring(0,10)}" onchange="updatePdiActField(${axIdx},${stIdx},${goIdx},${soIdx},${actIdx},'end_date',this.value)" style="width:100%; padding:5px; border:1px solid #cbd5e1; border-radius:6px;">
+                                            </div>
+                                            <div>
+                                                <label style="font-size:0.7rem; color:#64748b; display:block;">Meta</label>
+                                                <input type="text" value="${escHtml(act.goal || '')}" onchange="updatePdiActField(${axIdx},${stIdx},${goIdx},${soIdx},${actIdx},'goal',this.value)" style="width:100%; padding:5px; border:1px solid #cbd5e1; border-radius:6px;">
+                                            </div>
+                                            <div>
+                                                <label style="font-size:0.7rem; color:#64748b; display:block;">Responsable (Líder / Operativo)</label>
+                                                <select onchange="updatePdiActField(${axIdx},${stIdx},${goIdx},${soIdx},${actIdx},'responsible',this.value)" style="width:100%; padding:5px; border:1px solid #cbd5e1; border-radius:6px;">
+                                                    ${buildPdiUserOptionsHtml(curResp)}
+                                                </select>
+                                            </div>
+                                        </div>
+                                    </div>
+                                `;
+                            });
+                        });
+                    });
+                });
+
+                return `
+                    <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:12px; padding:14px; margin-bottom:14px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px; border-bottom:1px solid #e2e8f0; padding-bottom:8px;">
+                            <div>
+                                <div style="font-size:0.95rem; font-weight:800; color:#1e3a8a;">🗂️ ${escHtml(ax.name || 'Eje')}</div>
+                                <div style="font-size:0.76rem; color:#64748b;">${escHtml(ax.description || '')}</div>
+                            </div>
+                            <div style="min-width:220px;">
+                                <label style="font-size:0.7rem; font-weight:700; color:#475569; display:block;">Asignar responsable a todo el eje:</label>
+                                <select onchange="if(this.value) assignAxisResponsible(${axIdx}, this.value)" style="width:100%; padding:5px 8px; border:1px solid #94a3b8; border-radius:6px; font-size:0.78rem;">
+                                    ${buildPdiUserOptionsHtml('')}
+                                </select>
+                            </div>
+                        </div>
+                        ${actsHtml || '<div style="font-size:0.8rem; color:#94a3b8;">Sin actividades detectadas en este eje.</div>'}
+                    </div>
+                `;
+            }).join('');
+        }
+
+        async function commitPdiPlan() {
+            if (!pdiParsedState || !pdiParsedState.axes.length) return;
+            const btn = document.getElementById('btnCommitPdi');
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin" style="margin-right:6px;"></i>Integrando en Supabase...';
+            try {
+                const res = await authFetch('/api/planning/import_pdi/commit', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        inst_id: getInstId(),
+                        program_id: getProgramId(),
+                        inherit_institutional: document.getElementById('pdi_inherit_inst').checked,
+                        plan_meta: pdiParsedState.plan_meta,
+                        axes: pdiParsedState.axes
+                    })
+                });
+                const d = await res.json();
+                if (d.status === 'success') {
+                    closePdiImportModal();
+                    alert('✅ ' + d.message);
+                    currentPath = [];
+                    await loadPlanningData();
+                } else {
+                    alert('Error al guardar el Plan: ' + (d.message || 'Error desconocido'));
+                }
+            } catch (e) {
+                alert('Error de conexión: ' + e);
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fas fa-check-circle" style="margin-right:6px;"></i>Confirmar e Integrar al Plan';
+            }
+        }
+
+        function _findActivityInTree(actId) {
+            for (const ax of (planningTree || [])) {
+                for (const st of (ax.strategies || [])) {
+                    for (const go of (st.general_objectives || [])) {
+                        for (const so of (go.specific_objectives || [])) {
+                            for (const a of (so.activities || [])) {
+                                if (Number(a.id) === Number(actId)) return a;
+                            }
+                        }
+                    }
+                }
+            }
+            return null;
+        }
+
+        function openAnnualTrackModal(actId) {
+            currentAnnualActId = actId;
+            const act = _findActivityInTree(actId);
+            if (!act) return;
+            document.getElementById('annualActTitle').textContent = `${act.description || 'Actividad'} · Meta: ${act.goal || 'Sin meta'} · Resp: ${act.responsible || 'Sin asignar'}`;
+
+            const tr = act.annual_tracking || {};
+            const sYear = tr.anio_inicio || (act.start_date ? parseInt(act.start_date.substring(0, 4), 10) : new Date().getFullYear());
+            const eYear = tr.anio_fin || (act.end_date ? parseInt(act.end_date.substring(0, 4), 10) : sYear + 2);
+            document.getElementById('at_meta_total').value = tr.meta_total || 100;
+            document.getElementById('at_unidad').value = tr.unidad || '%';
+            document.getElementById('at_anio_inicio').value = sYear;
+            document.getElementById('at_anio_fin').value = Math.max(sYear, eYear);
+
+            rebuildAnnualYearsRows(tr.metas_anuales || {});
+            document.getElementById('annualTrackModal').classList.add('open');
+        }
+
+        function rebuildAnnualYearsRows(existingMap) {
+            const existing = existingMap || collectAnnualYearsMap();
+            const sY = parseInt(document.getElementById('at_anio_inicio').value, 10) || new Date().getFullYear();
+            let eY = parseInt(document.getElementById('at_anio_fin').value, 10) || sY;
+            if (eY < sY) eY = sY;
+            if (eY - sY > 12) eY = sY + 12;
+
+            const years = [];
+            for (let y = sY; y <= eY; y++) years.push(String(y));
+            const totalMeta = parseFloat(document.getElementById('at_meta_total').value) || 100;
+            const defaultPerYr = Math.round((totalMeta / years.length) * 100) / 100;
+
+            const tbody = document.getElementById('annualYearsTbody');
+            tbody.innerHTML = years.map(y => {
+                const row = existing[y] || { meta: defaultPerYr, logrado: 0, observaciones: '' };
+                return `
+                    <tr data-year="${y}" style="border-bottom:1px solid #e2e8f0;">
+                        <td style="padding:8px 10px; font-weight:800; color:#1e3a8a;">${y}</td>
+                        <td style="padding:6px 8px;"><input type="number" step="any" class="at-yr-meta" value="${row.meta ?? 0}" oninput="recalcAnnualModalLive()" style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:6px;"></td>
+                        <td style="padding:6px 8px;"><input type="number" step="any" class="at-yr-logrado" value="${row.logrado ?? 0}" oninput="recalcAnnualModalLive()" style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:6px;"></td>
+                        <td style="padding:6px 8px;"><input type="text" class="at-yr-obs" value="${escHtml(row.observaciones || '')}" placeholder="Resultados, evidencias o ajustes del año..." style="width:100%; padding:6px; border:1px solid #cbd5e1; border-radius:6px;"></td>
+                    </tr>
+                `;
+            }).join('');
+            recalcAnnualModalLive();
+        }
+
+        function collectAnnualYearsMap() {
+            const map = {};
+            document.querySelectorAll('#annualYearsTbody tr[data-year]').forEach(tr => {
+                const y = tr.getAttribute('data-year');
+                map[y] = {
+                    meta: parseFloat(tr.querySelector('.at-yr-meta')?.value) || 0,
+                    logrado: parseFloat(tr.querySelector('.at-yr-logrado')?.value) || 0,
+                    observaciones: (tr.querySelector('.at-yr-obs')?.value || '').trim()
+                };
+            });
+            return map;
+        }
+
+        function recalcAnnualModalLive() {
+            const map = collectAnnualYearsMap();
+            let sumMeta = 0, sumLog = 0;
+            Object.values(map).forEach(v => { sumMeta += (v.meta || 0); sumLog += (v.logrado || 0); });
+            const metaTotal = parseFloat(document.getElementById('at_meta_total').value) || sumMeta;
+            const unit = document.getElementById('at_unidad').value || '%';
+            const pct = metaTotal > 0 ? Math.min(100, Math.max(0, Math.round((sumLog / metaTotal) * 1000) / 10)) : 0;
+
+            const badge = document.getElementById('annualCompletitudBadge');
+            const bar = document.getElementById('annualCompletitudBar');
+            bar.style.width = pct + '%';
+            if (pct >= 100) {
+                badge.style.background = '#dcfce7';
+                badge.style.color = '#166534';
+                badge.textContent = `🏆 META ALCANZADA (${pct}% COMPLETADO)`;
+            } else if (pct >= 50) {
+                badge.style.background = '#dbeafe';
+                badge.style.color = '#1e40af';
+                badge.textContent = `📈 En Avance (${pct}%)`;
+            } else {
+                badge.style.background = '#fef3c7';
+                badge.style.color = '#92400e';
+                badge.textContent = `⏳ Progreso (${pct}%)`;
+            }
+            document.getElementById('annualCompletitudDetail').textContent = `Acumulado logrado: ${sumLog} ${unit} de ${metaTotal} ${unit} (Suma metas anuales: ${sumMeta} ${unit})`;
+        }
+
+        async function saveAnnualTracking() {
+            if (!currentAnnualActId) return;
+            const btn = document.getElementById('btnSaveAnnualTrack');
+            btn.disabled = true;
+            const userObj = JSON.parse(localStorage.getItem('siac_user') || '{}');
+            try {
+                const res = await authFetch('/api/planning/annual_tracking/save', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        inst_id: getInstId(),
+                        activity_id: currentAnnualActId,
+                        is_strategic: true,
+                        meta_total: parseFloat(document.getElementById('at_meta_total').value) || 100,
+                        unidad: document.getElementById('at_unidad').value.trim() || '%',
+                        anio_inicio: parseInt(document.getElementById('at_anio_inicio').value, 10),
+                        anio_fin: parseInt(document.getElementById('at_anio_fin').value, 10),
+                        metas_anuales: collectAnnualYearsMap(),
+                        evaluado_por: userObj.email || userObj.name || 'Usuario'
+                    })
+                });
+                const d = await res.json();
+                if (d.status === 'success') {
+                    document.getElementById('annualTrackModal').classList.remove('open');
+                    await loadPlanningData();
+                } else {
+                    alert('Error guardando evaluación anual: ' + (d.message || 'Error'));
+                }
+            } catch (e) {
+                alert('Error de conexión: ' + e);
+            } finally {
+                btn.disabled = false;
+            }
         }
 </script>
 

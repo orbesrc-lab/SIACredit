@@ -6,8 +6,11 @@ def safe_int(val, default=1):
         return int(val)
     except (TypeError, ValueError):
         return default
-from utils.db import supabase, get_active_inst_id
+from utils.db import supabase, get_active_inst_id, resolve_inst_id, db_execute
 import traceback
+import io
+import os
+import re
 
 planning_bp = Blueprint('planning', __name__)
 from routes.ai import call_ai
@@ -188,50 +191,84 @@ def get_planning_tree():
         if not inst_id:
             return jsonify({'status': 'error', 'message': 'inst_id is required'})
 
-        axes = supabase.table('planning_axes').select('*').eq('inst_id', inst_id).execute().data
+        axes = db_execute(
+            lambda: supabase.table('planning_axes').select('*').eq('inst_id', inst_id).execute(),
+            retries=3, label="planning_tree_axes"
+        ).data or []
         
         strategies_query = supabase.table('planning_strategies').select('*').eq('inst_id', inst_id)
         if program_id != 0:
-            strategies_query = strategies_query.eq('program_id', program_id)
-        strategies = strategies_query.execute().data
+            # Herencia institucional: incluye proyectos propios del programa y los estratégicos institucionales (program_id=0)
+            strategies_query = strategies_query.in_('program_id', [program_id, 0])
+        strategies = db_execute(lambda: strategies_query.execute(), retries=3, label="planning_tree_strats").data or []
         
         strat_ids = [s['id'] for s in strategies] if strategies else []
         gen_objs = []
         if strat_ids:
-            gen_objs = supabase.table('planning_general_objectives').select('*').in_('strategy_id', strat_ids).execute().data
+            gen_objs = db_execute(
+                lambda: supabase.table('planning_general_objectives').select('*').in_('strategy_id', strat_ids).execute(),
+                retries=3, label="planning_tree_gen"
+            ).data or []
             
         gen_obj_ids = [g['id'] for g in gen_objs] if gen_objs else []
         spec_objs = []
         if gen_obj_ids:
-            spec_objs = supabase.table('planning_specific_objectives').select('*').in_('general_objective_id', gen_obj_ids).execute().data
+            spec_objs = db_execute(
+                lambda: supabase.table('planning_specific_objectives').select('*').in_('general_objective_id', gen_obj_ids).execute(),
+                retries=3, label="planning_tree_spec"
+            ).data or []
             
         spec_obj_ids = [s['id'] for s in spec_objs] if spec_objs else []
         activities = []
         if spec_obj_ids:
-            activities = supabase.table('planning_activities').select('*').in_('specific_objective_id', spec_obj_ids).execute().data
+            activities = db_execute(
+                lambda: supabase.table('planning_activities').select('*').in_('specific_objective_id', spec_obj_ids).execute(),
+                retries=3, label="planning_tree_acts"
+            ).data or []
+
+        # Cargar seguimiento anual de metas en 1 sola consulta
+        annual_map = _get_annual_track_map(inst_id)
 
         act_by_spec = {}
         for a in activities:
+            track = annual_map.get(f"act_{a['id']}")
+            if track:
+                track = _recompute_annual_entry(track)
+                a['annual_tracking'] = track
+                a['completitud_pct'] = track.get('completitud_pct', 0)
+            else:
+                st_low = str(a.get('status') or '').lower()
+                a['annual_tracking'] = None
+                a['completitud_pct'] = 100 if st_low == 'completado' else (50 if st_low == 'en progreso' else 0)
             act_by_spec.setdefault(a['specific_objective_id'], []).append(a)
             
         spec_by_gen = {}
         for s in spec_objs:
-            s['activities'] = act_by_spec.get(s['id'], [])
+            s_acts = act_by_spec.get(s['id'], [])
+            s['activities'] = s_acts
+            s['completitud_pct'] = round(sum(x.get('completitud_pct', 0) for x in s_acts) / len(s_acts), 1) if s_acts else 0
             spec_by_gen.setdefault(s['general_objective_id'], []).append(s)
             
         gen_by_strat = {}
         for g in gen_objs:
-            g['specific_objectives'] = spec_by_gen.get(g['id'], [])
+            g_specs = spec_by_gen.get(g['id'], [])
+            g['specific_objectives'] = g_specs
+            g['completitud_pct'] = round(sum(x.get('completitud_pct', 0) for x in g_specs) / len(g_specs), 1) if g_specs else 0
             gen_by_strat.setdefault(g['strategy_id'], []).append(g)
             
         strat_by_axis = {}
         for s in strategies:
-            s['general_objectives'] = gen_by_strat.get(s['id'], [])
+            s_gens = gen_by_strat.get(s['id'], [])
+            s['general_objectives'] = s_gens
+            s['inherited'] = bool(program_id != 0 and safe_int(s.get('program_id'), 0) == 0)
+            s['completitud_pct'] = round(sum(x.get('completitud_pct', 0) for x in s_gens) / len(s_gens), 1) if s_gens else 0
             strat_by_axis.setdefault(s['axis_id'], []).append(s)
             
         tree = []
         for ax in axes:
-            ax['strategies'] = strat_by_axis.get(ax['id'], [])
+            ax_strats = strat_by_axis.get(ax['id'], [])
+            ax['strategies'] = ax_strats
+            ax['completitud_pct'] = round(sum(x.get('completitud_pct', 0) for x in ax_strats) / len(ax_strats), 1) if ax_strats else 0
             if program_id == 0 or len(ax['strategies']) > 0:
                 tree.append(ax)
 
@@ -845,4 +882,492 @@ def get_activity_evidences(act_id):
     except Exception as e:
         print(f"Error in get_activity_evidences: {e}")
         return jsonify({'status': 'error', 'message': str(e)})
+
+
+# ==============================================================================
+# IMPORTADOR IA DE PLAN DE DESARROLLO (PDF / EXCEL / WORD) + CONTROL ANUAL METAS
+# ==============================================================================
+
+def _get_annual_track_map(inst_id):
+    """Lee el mapa de seguimiento anual de metas estratégicas desde statistics."""
+    table_id = f"PLANNING_ANNUAL_TRACK_{inst_id}"
+    try:
+        res = db_execute(
+            lambda: supabase.table('statistics').select('id, data_json').eq('table_id', table_id).limit(1).execute(),
+            retries=2, label=f"get_{table_id}"
+        )
+        if res.data and res.data[0].get('data_json'):
+            raw = res.data[0]['data_json']
+            parsed = json.loads(raw) if isinstance(raw, str) else raw
+            if isinstance(parsed, dict):
+                return parsed
+    except Exception as e:
+        print(f"[Planning Annual Track] fetch warning: {e}")
+    return {}
+
+
+def _save_annual_track_map(inst_id, track_map):
+    """Guarda el mapa de seguimiento anual de metas en statistics con clave única por institución."""
+    table_id = f"PLANNING_ANNUAL_TRACK_{inst_id}"
+    check = db_execute(
+        lambda: supabase.table('statistics').select('id').eq('table_id', table_id).limit(1).execute(),
+        retries=3, label=f"check_{table_id}"
+    )
+    if check.data:
+        db_execute(
+            lambda: supabase.table('statistics').update({'data_json': track_map}).eq('id', check.data[0]['id']).execute(),
+            retries=3, label=f"update_{table_id}"
+        )
+    else:
+        db_execute(
+            lambda: supabase.table('statistics').insert({
+                'inst_id': int(inst_id),
+                'program_id': None,
+                'table_id': table_id,
+                'data_json': track_map
+            }).execute(),
+            retries=3, label=f"insert_{table_id}"
+        )
+    return True
+
+
+def _recompute_annual_entry(entry):
+    """Calcula el porcentaje de completitud acumulada a partir de metas anuales y logros registrados."""
+    if not isinstance(entry, dict):
+        return entry
+    metas_anuales = entry.get('metas_anuales') or {}
+    sum_meta_anual = 0.0
+    sum_logrado = 0.0
+    for yr, ydata in metas_anuales.items():
+        if isinstance(ydata, dict):
+            try:
+                sum_meta_anual += float(ydata.get('meta') or 0)
+            except (TypeError, ValueError):
+                pass
+            try:
+                sum_logrado += float(ydata.get('logrado') or 0)
+            except (TypeError, ValueError):
+                pass
+    try:
+        meta_total = float(entry.get('meta_total') or 0)
+    except (TypeError, ValueError):
+        meta_total = 0.0
+    effective_meta = meta_total if meta_total > 0 else sum_meta_anual
+    if effective_meta > 0:
+        pct = round(min(100.0, max(0.0, (sum_logrado / effective_meta) * 100.0)), 1)
+    else:
+        pct = 100.0 if entry.get('completado') else 0.0
+
+    entry['meta_total'] = effective_meta
+    entry['total_logrado'] = round(sum_logrado, 2)
+    entry['completitud_pct'] = pct
+    entry['completado'] = pct >= 100.0
+    return entry
+
+
+def _extract_plan_document_text(file_storage):
+    """Extrae texto estructurado desde PDF, Excel (.xlsx/.xls), Word (.docx) o texto plano."""
+    filename = file_storage.filename or ""
+    ext = os.path.splitext(filename)[1].lower()
+    content_bytes = file_storage.read()
+    file_storage.seek(0)
+    text_parts = []
+
+    if ext == '.pdf':
+        import PyPDF2
+        reader = PyPDF2.PdfReader(io.BytesIO(content_bytes))
+        for idx_p, page in enumerate(reader.pages):
+            pt = (page.extract_text() or "").strip()
+            if pt:
+                text_parts.append(f"--- [Página {idx_p + 1}] ---\n{pt}")
+    elif ext in ('.xlsx', '.xls'):
+        try:
+            import openpyxl
+            wb = openpyxl.load_workbook(io.BytesIO(content_bytes), data_only=True)
+            for sheet_name in wb.sheetnames:
+                ws = wb[sheet_name]
+                rows_txt = []
+                for row in ws.iter_rows(values_only=True):
+                    vals = [str(c).strip() if c is not None else "" for c in row]
+                    if any(vals):
+                        rows_txt.append(" | ".join(vals))
+                if rows_txt:
+                    text_parts.append(f"=== HOJA EXCEL: {sheet_name} ===\n" + "\n".join(rows_txt[:400]))
+        except Exception:
+            import pandas as pd
+            xls = pd.ExcelFile(io.BytesIO(content_bytes))
+            for sheet_name in xls.sheet_names:
+                df = xls.parse(sheet_name).fillna('')
+                text_parts.append(f"=== HOJA EXCEL: {sheet_name} ===\n{df.to_csv(index=False, sep='|')}")
+    elif ext in ('.docx', '.doc'):
+        try:
+            import docx
+            doc = docx.Document(io.BytesIO(content_bytes))
+            for p in doc.paragraphs:
+                if p.text.strip():
+                    text_parts.append(p.text.strip())
+            for tbl in doc.tables:
+                for row in tbl.rows:
+                    cells = [c.text.strip().replace('\n', ' ') for c in row.cells]
+                    if any(cells):
+                        text_parts.append("| " + " | ".join(cells) + " |")
+        except Exception:
+            import docx2txt
+            text_parts.append(docx2txt.process(io.BytesIO(content_bytes)) or "")
+    else:
+        text_parts.append(content_bytes.decode('utf-8', errors='ignore'))
+
+    return "\n\n".join(text_parts).strip()
+
+
+@planning_bp.route('/api/planning/import_pdi/analyze', methods=['POST'])
+@require_permission('planificacion')
+def analyze_pdi_document():
+    """Analiza con IA un Plan de Desarrollo (PDF, Excel, Word o texto) y lo convierte a la estructura oficial del módulo."""
+    try:
+        inst_id = resolve_inst_id(request.form.get('inst_id'))
+        plan_name = (request.form.get('plan_name') or '').strip()
+        anio_inicio = safe_int(request.form.get('anio_inicio'), datetime.now().year)
+        anio_fin = safe_int(request.form.get('anio_fin'), anio_inicio + 3)
+        if anio_fin < anio_inicio:
+            anio_fin = anio_inicio
+        direct_text = (request.form.get('direct_text') or '').strip()
+
+        extracted_text = ""
+        source_filename = "Texto directo"
+        if 'file' in request.files and request.files['file'].filename:
+            f = request.files['file']
+            source_filename = f.filename
+            extracted_text = _extract_plan_document_text(f)
+
+        full_text = (extracted_text + "\n\n" + direct_text).strip()
+        if len(full_text) < 40:
+            return jsonify({'status': 'error', 'message': 'El archivo o texto no contiene información suficiente para analizar el Plan de Desarrollo.'}), 400
+
+        # Recortar preservando inicio y final si es muy extenso
+        if len(full_text) > 42000:
+            full_text = full_text[:32000] + "\n\n[... SECCIÓN INTERMEDIA RESUMIDA ...]\n\n" + full_text[-10000:]
+
+        years_list = [str(y) for y in range(anio_inicio, min(anio_fin, anio_inicio + 9) + 1)]
+        years_json_example = ", ".join([f'"{y}": {{"meta": 25, "logrado": 0}}' for y in years_list])
+
+        system_prompt = (
+            "Eres un Consultor Experto en Planeación Estratégica Institucional y Planes de Desarrollo (PDI / Planes Corporativos). "
+            "Tu misión es analizar un Plan de Desarrollo ya aprobado por los órganos de gobierno de una organización/institución "
+            "y transformarlo fielmente en la estructura jerárquica exacta del sistema SKEL: "
+            "Ejes Estratégicos -> Estrategias/Programas -> Objetivos Generales -> Objetivos Específicos (con indicador) -> Actividades/Proyectos "
+            "(con fechas reales, meta cuantificable, presupuesto, responsable sugerido y desglose anual de metas si es estratégico/multianual). "
+            "Responde EXCLUSIVAMENTE con un JSON válido, sin comentarios ni bloques markdown."
+        )
+
+        user_prompt = f"""Analiza el siguiente Plan de Desarrollo aprobado y extrae su estructura completa y fiel:
+- Nombre referencial del plan: {plan_name or source_filename}
+- Horizonte de vigencia: {anio_inicio} a {anio_fin} (años: {', '.join(years_list)})
+
+CONTENIDO DEL DOCUMENTO DEL PLAN DE DESARROLLO:
+{full_text}
+
+Devuelve ÚNICAMENTE un JSON válido con esta estructura EXACTA:
+{{
+  "plan_meta": {{
+    "nombre_plan": "Nombre oficial del Plan de Desarrollo detectado",
+    "acto_aprobacion": "Acuerdo / Resolución / Acta de aprobación si aparece en el documento",
+    "anio_inicio": {anio_inicio},
+    "anio_fin": {anio_fin},
+    "resumen_ejecutivo": "Resumen ejecutivo en 2-3 líneas del enfoque del plan"
+  }},
+  "axes": [
+    {{
+      "name": "Nombre del Eje Estratégico (Ej: Eje 1. Excelencia Académica / Transformación Digital)",
+      "description": "Descripción y propósito del eje",
+      "strategies": [
+        {{
+          "description": "Nombre o descripción de la Estrategia / Línea / Programa estratégico",
+          "weight_percentage": 50,
+          "quadrant": "PDI",
+          "general_objectives": [
+            {{
+              "description": "Objetivo General concreto",
+              "alignment_pdi": "Referencia al plan o acuerdo (ej: PDI {anio_inicio}-{anio_fin})",
+              "specific_objectives": [
+                {{
+                  "description": "Objetivo Específico o Proyecto",
+                  "weight_percentage": 50,
+                  "indicator_type": "Porcentaje / Número / Índice",
+                  "indicator_description": "Descripción del indicador de resultado",
+                  "activities": [
+                    {{
+                      "description": "Actividad o proyecto ejecutable concreto",
+                      "start_date": "{anio_inicio}-01-15",
+                      "end_date": "{anio_fin}-12-15",
+                      "goal": "Meta clara y verificable (ej: 100% de programas actualizados / 4 laboratorios)",
+                      "meta_numerica": 100,
+                      "unidad": "%",
+                      "financial_budget": 0,
+                      "responsible_suggested": "Cargo o dependencia sugerida en el documento",
+                      "is_strategic": true,
+                      "metas_anuales": {{{years_json_example}}}
+                    }}
+                  ]
+                }}
+              ]
+            }}
+          ]
+        }}
+      ]
+    }}
+  ]
+}}
+
+REGLAS CRÍTICAS:
+1. Respeta fielmente los ejes, proyectos, metas, fechas y presupuestos reales presentes en el documento.
+2. Si una actividad/proyecto abarca varios años o es estratégica, marca "is_strategic": true y distribuye su "meta_numerica" de manera coherente en "metas_anuales" para cada año del horizonte ({', '.join(years_list)}).
+3. Todas las fechas deben estar en formato YYYY-MM-DD dentro del horizonte del plan.
+4. Asegura que los pesos (weight_percentage) de estrategias dentro de cada eje y de objetivos específicos dentro de cada objetivo general sumen aproximadamente 100."""
+
+        raw = call_ai(
+            [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
+            max_tokens=16384,
+            temperature=0.2,
+            inst_id=inst_id
+        )
+        cleaned = re.sub(r'^```(?:json)?\s*', '', (raw or '').strip(), flags=re.IGNORECASE)
+        cleaned = re.sub(r'\s*```$', '', cleaned).strip()
+        m = re.search(r'\{[\s\S]*\}', cleaned)
+        parsed = json.loads(m.group(0) if m else cleaned)
+
+        axes = parsed.get('axes') or []
+        if not axes:
+            return jsonify({'status': 'error', 'message': 'La IA no pudo identificar ejes estratégicos en el documento.'}), 422
+
+        return jsonify({
+            'status': 'success',
+            'source_filename': source_filename,
+            'plan_meta': parsed.get('plan_meta') or {'nombre_plan': plan_name or source_filename, 'anio_inicio': anio_inicio, 'anio_fin': anio_fin},
+            'axes': axes
+        })
+    except Exception as e:
+        print(f"[Planning Import PDI Analyze Error] {e}")
+        traceback.print_exc()
+        return jsonify({'status': 'error', 'message': str(e)}), 500
+
+
+@planning_bp.route('/api/planning/import_pdi/commit', methods=['POST'])
+@require_permission('planificacion')
+def commit_pdi_plan():
+    """Persiste la estructura completa del Plan de Desarrollo analizado en las tablas de Planificación y su control anual."""
+    try:
+        data = request.json or {}
+        inst_id = resolve_inst_id(data.get('inst_id'))
+        inherit_institutional = bool(data.get('inherit_institutional', True))
+        program_id = 0 if inherit_institutional else safe_int(data.get('program_id'), 0)
+        plan_meta = data.get('plan_meta') or {}
+        axes = data.get('axes') or []
+
+        if not axes:
+            return jsonify({'status': 'error', 'message': 'No hay ejes para importar.'}), 400
+
+        counts = {'axes': 0, 'strategies': 0, 'gen_objs': 0, 'spec_objs': 0, 'activities': 0}
+        annual_map = _get_annual_track_map(inst_id)
+        plan_label = plan_meta.get('nombre_plan') or 'Plan de Desarrollo'
+        plan_start_yr = safe_int(plan_meta.get('anio_inicio'), datetime.now().year)
+        plan_end_yr = safe_int(plan_meta.get('anio_fin'), plan_start_yr + 3)
+
+        for ax in axes:
+            ax_name = (ax.get('name') or 'Eje Estratégico').strip()
+            ax_desc = (ax.get('description') or '').strip()
+
+            existing_ax = db_execute(
+                lambda n=ax_name: supabase.table('planning_axes').select('id').eq('inst_id', inst_id).eq('name', n).limit(1).execute(),
+                retries=2, label="pdi_check_axis"
+            ).data
+            if existing_ax:
+                axis_id = existing_ax[0]['id']
+            else:
+                ins_ax = db_execute(
+                    lambda n=ax_name, d=ax_desc: supabase.table('planning_axes').insert({
+                        'inst_id': inst_id,
+                        'name': n,
+                        'description': d
+                    }).execute(),
+                    retries=3, label="pdi_insert_axis"
+                ).data
+                axis_id = ins_ax[0]['id']
+                counts['axes'] += 1
+
+            for st in (ax.get('strategies') or []):
+                st_desc = (st.get('description') or 'Estrategia').strip()
+                st_weight = float(st.get('weight_percentage') or 0)
+                st_quad = (st.get('quadrant') or 'PDI').strip()[:20]
+                ins_st = db_execute(
+                    lambda aid=axis_id, desc=st_desc, w=st_weight, q=st_quad: supabase.table('planning_strategies').insert({
+                        'inst_id': inst_id,
+                        'program_id': program_id,
+                        'axis_id': aid,
+                        'description': desc,
+                        'weight_percentage': w,
+                        'quadrant': q
+                    }).execute(),
+                    retries=3, label="pdi_insert_strat"
+                ).data
+                strat_id = ins_st[0]['id']
+                counts['strategies'] += 1
+
+                for go in (st.get('general_objectives') or []):
+                    go_desc = (go.get('description') or 'Objetivo General').strip()
+                    go_align = (go.get('alignment_pdi') or plan_label).strip()
+                    ins_go = db_execute(
+                        lambda sid=strat_id, desc=go_desc, al=go_align: supabase.table('planning_general_objectives').insert({
+                            'strategy_id': sid,
+                            'description': desc,
+                            'alignment_pdi': al
+                        }).execute(),
+                        retries=3, label="pdi_insert_go"
+                    ).data
+                    go_id = ins_go[0]['id']
+                    counts['gen_objs'] += 1
+
+                    for so in (go.get('specific_objectives') or []):
+                        so_desc = (so.get('description') or 'Objetivo Específico').strip()
+                        so_weight = float(so.get('weight_percentage') or 0)
+                        so_itype = (so.get('indicator_type') or 'Porcentaje').strip()
+                        so_idesc = (so.get('indicator_description') or '').strip()
+                        ins_so = db_execute(
+                            lambda gid=go_id, desc=so_desc, w=so_weight, it=so_itype, idesc=so_idesc: supabase.table('planning_specific_objectives').insert({
+                                'general_objective_id': gid,
+                                'description': desc,
+                                'weight_percentage': w,
+                                'indicator_type': it,
+                                'indicator_description': idesc
+                            }).execute(),
+                            retries=3, label="pdi_insert_so"
+                        ).data
+                        so_id = ins_so[0]['id']
+                        counts['spec_objs'] += 1
+
+                        for act in (so.get('activities') or []):
+                            act_desc = (act.get('description') or 'Actividad').strip()
+                            s_date = act.get('start_date') or f"{plan_start_yr}-01-15"
+                            e_date = act.get('end_date') or f"{plan_end_yr}-12-15"
+                            act_goal = (act.get('goal') or '').strip()
+                            act_resp = (act.get('responsible') or act.get('responsible_suggested') or '').strip()
+                            try:
+                                act_budget = float(act.get('financial_budget') or 0)
+                            except (TypeError, ValueError):
+                                act_budget = 0.0
+
+                            ins_act = db_execute(
+                                lambda sid=so_id, desc=act_desc, sd=s_date, ed=e_date, gl=act_goal, rp=act_resp, bg=act_budget: supabase.table('planning_activities').insert({
+                                    'specific_objective_id': sid,
+                                    'description': desc,
+                                    'start_date': sd,
+                                    'end_date': ed,
+                                    'goal': gl,
+                                    'responsible': rp,
+                                    'financial_budget': bg,
+                                    'status': 'Pendiente'
+                                }).execute(),
+                                retries=3, label="pdi_insert_act"
+                            ).data
+                            act_id = ins_act[0]['id']
+                            counts['activities'] += 1
+
+                            # Guardar configuración de seguimiento y control anual para actividades estratégicas
+                            metas_anuales = act.get('metas_anuales') if isinstance(act.get('metas_anuales'), dict) else {}
+                            is_strat = bool(act.get('is_strategic', True))
+                            if is_strat or metas_anuales:
+                                try:
+                                    meta_num = float(act.get('meta_numerica') or 100)
+                                except (TypeError, ValueError):
+                                    meta_num = 100.0
+                                if not metas_anuales:
+                                    yrs = list(range(plan_start_yr, max(plan_start_yr, plan_end_yr) + 1))
+                                    per_yr = round(meta_num / len(yrs), 2) if yrs else meta_num
+                                    metas_anuales = {str(y): {'meta': per_yr, 'logrado': 0, 'observaciones': ''} for y in yrs}
+                                annual_map[f"act_{act_id}"] = _recompute_annual_entry({
+                                    'activity_id': act_id,
+                                    'plan_name': plan_label,
+                                    'is_strategic': is_strat,
+                                    'meta_total': meta_num,
+                                    'unidad': act.get('unidad') or '%',
+                                    'anio_inicio': plan_start_yr,
+                                    'anio_fin': plan_end_yr,
+                                    'metas_anuales': metas_anuales,
+                                    'updated_at': datetime.now().isoformat()
+                                })
+
+        _save_annual_track_map(inst_id, annual_map)
+        return jsonify({
+            'status': 'success',
+            'counts': counts,
+            'message': f"Plan de Desarrollo integrado: {counts['axes']} ejes, {counts['strategies']} estrategias, {counts['gen_objs']} obj. generales, {counts['spec_objs']} obj. específicos y {counts['activities']} actividades."
+        })
+    except Exception as e:
+        print(f"[Planning Import PDI Commit Error] {e}")
+        traceback.print_exc()
+        return jsonify({'status': 'error', 'message': str(e)}), 500
+
+
+@planning_bp.route('/api/planning/annual_tracking', methods=['GET'])
+@require_permission('planificacion')
+def get_planning_annual_tracking():
+    """Retorna el mapa de seguimiento anual de metas o una actividad específica."""
+    try:
+        inst_id = resolve_inst_id(request.args.get('inst_id'))
+        act_id = request.args.get('activity_id')
+        annual_map = _get_annual_track_map(inst_id)
+        if act_id:
+            entry = annual_map.get(f"act_{act_id}")
+            return jsonify({'status': 'success', 'tracking': _recompute_annual_entry(entry) if entry else None})
+        return jsonify({'status': 'success', 'tracking_map': annual_map})
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 500
+
+
+@planning_bp.route('/api/planning/annual_tracking/save', methods=['POST'])
+@require_permission('planificacion')
+def save_planning_annual_tracking():
+    """Guarda la evaluación anual de metas de una actividad estratégica y actualiza automáticamente su estado y completitud."""
+    try:
+        data = request.json or {}
+        inst_id = resolve_inst_id(data.get('inst_id'))
+        act_id = safe_int(data.get('activity_id'), 0)
+        if not act_id:
+            return jsonify({'status': 'error', 'message': 'activity_id requerido'}), 400
+
+        annual_map = _get_annual_track_map(inst_id)
+        entry = {
+            'activity_id': act_id,
+            'plan_name': data.get('plan_name') or 'Plan Estratégico',
+            'is_strategic': bool(data.get('is_strategic', True)),
+            'meta_total': float(data.get('meta_total') or 0),
+            'unidad': (data.get('unidad') or '%').strip(),
+            'anio_inicio': safe_int(data.get('anio_inicio'), datetime.now().year),
+            'anio_fin': safe_int(data.get('anio_fin'), datetime.now().year),
+            'metas_anuales': data.get('metas_anuales') or {},
+            'evaluado_por': data.get('evaluado_por') or 'Usuario',
+            'updated_at': datetime.now().isoformat()
+        }
+        entry = _recompute_annual_entry(entry)
+        annual_map[f"act_{act_id}"] = entry
+        _save_annual_track_map(inst_id, annual_map)
+
+        # Actualizar automáticamente el estado de la actividad según su completitud real
+        new_status = 'Completado' if entry['completitud_pct'] >= 100.0 else ('En Progreso' if entry['completitud_pct'] > 0 else 'Pendiente')
+        try:
+            db_execute(
+                lambda: supabase.table('planning_activities').update({'status': new_status}).eq('id', act_id).execute(),
+                retries=2, label=f"sync_act_status_{act_id}"
+            )
+        except Exception as st_e:
+            print(f"[Annual Track] status sync warning: {st_e}")
+
+        return jsonify({
+            'status': 'success',
+            'tracking': entry,
+            'activity_status': new_status
+        })
+    except Exception as e:
+        print(f"[Planning Annual Track Save Error] {e}")
+        return jsonify({'status': 'error', 'message': str(e)}), 500
 
