@@ -107,7 +107,8 @@ Instrucciones CRÍTICAS de redacción para CADA TEMA:
 2. Extensión y Profundidad: PROHIBIDO reducirse a unas solas líneas o listas superficiales. Debes desarrollar cada tema de manera medianamente extensa, profunda y rigurosa, aportando contexto, fundamentos teóricos y análisis.
 3. Ejemplos Prácticos: Es OBLIGATORIO incluir ejemplos claros, casos de estudio, analogías o aplicaciones reales para cada concepto abstracto que expliques.
 4. Coherencia Evaluativa: Asegúrate de resaltar los conceptos clave que serán objeto de evaluación posteriormente.
-5. Imágenes: NO INTENTES GENERAR IMÁGENES NI PONER ENLACES A IMÁGENES. En su lugar, cuando consideres que una imagen sería útil, escribe un "PROMPT DE IMAGEN" dentro del contenido (ej. [PROMPT SUGERIDO PARA IMAGEN: 'Un diagrama mostrando la relación entre X y Y']). Esto permitirá al profesor generarla externamente después.
+5. Imágenes (OBLIGATORIO): NO INTENTES GENERAR IMÁGENES NI PONER ENLACES A IMÁGENES ROTOS. En su lugar, debes incluir OBLIGATORIAMENTE al menos 2 bloques de 'PROMPT DE IMAGEN DE ALTA CALIDAD' dentro del contenido HTML de CADA TEMA, ubicados estratégicamente donde una ilustración, diagrama conceptual o fotografía editorial refuerce la comprensión. Cada bloque debe usar este formato HTML (recuerda usar comillas simples):
+<div style='background:#f5f3ff; border:2px dashed #8b5cf6; border-radius:10px; padding:14px 16px; margin:18px 0;'><p style='margin:0 0 6px 0; color:#5b21b6; font-weight:700;'>🎨 PROMPT SUGERIDO PARA IMAGEN (Midjourney / DALL-E 3 / Ideogram / Imagen 3)</p><p style='margin:0 0 6px 0; font-size:0.9rem; color:#334155;'><strong>Propósito pedagógico:</strong> Explica brevemente qué concepto del tema ilustra esta imagen.</p><p style='margin:0; font-family:monospace; font-size:0.86rem; background:#ffffff; border:1px solid #ddd6fe; padding:10px; border-radius:6px; color:#1e1b4b;'>Describe de forma detallada y profesional la escena, estilo visual (ej. infografía editorial moderna, fotografía corporativa realista o diagrama isométrico limpio), composición, iluminación, paleta de colores, elementos clave coherentes con el tema y relación de aspecto 16:9, ultra alta definición, sin texto borroso.</p></div>
 6. Formato: Utiliza formato HTML semántico para estructurar el contenido (usa <h3>, <h4>, <p>, <ul>, <strong>, <em>, <blockquote>, etc.). No uses <html>, <head> o <body>.
 7. CRÍTICO PARA EL JSON: Asegúrate de que el resultado sea un JSON ESTRÍCTAMENTE VÁLIDO. Todas las propiedades (llaves) deben estar entre comillas dobles ("). NUNCA uses comillas dobles (") dentro del contenido HTML ni en los textos, ya que esto ROMPE EL JSON. Usa comillas simples (') para atributos HTML (ej. <h3 class='title'>) y para cualquier cita en el texto. Asegúrate de no dejar comas al final de las listas.
 Responde ÚNICAMENTE con un JSON válido con este formato:
@@ -245,23 +246,59 @@ Responde ÚNICAMENTE en JSON con el formato:
 @ai_generator_bp.route('/api/ai/course/improve', methods=['POST'])
 def improve_content():
     data = request.json
-    action = data.get('action') # 'improve', 'expand', 'simplify', 'examples'
+    action = data.get('action') # 'improve', 'expand', 'simplify', 'examples', 'image_prompts'
     content = data.get('content')
+    topic_title = data.get('topic_title') or ''
+    course_name = data.get('course_name') or ''
+
+    if action == 'image_prompts':
+        prompt = f"""Eres un Director de Arte Educativo y Especialista en Prompt Engineering para generación de imágenes con IA (Midjourney v6, DALL-E 3, Ideogram 2.0 y Google Imagen 3).
+Analiza el siguiente contenido académico del tema "{topic_title}" (curso "{course_name}") y diseña EXACTAMENTE 3 PROMPTS DE IMAGEN de altísima calidad y 100% coherentes con los conceptos explicados en el texto:
+1) Una infografía o diagrama conceptual visual de la idea central.
+2) Una fotografía editorial o escena realista aplicada al entorno profesional/institucional del tema.
+3) Una visualización metafórica o esquema de proceso paso a paso para reforzar el aprendizaje.
+
+CONTENIDO DEL TEMA:
+{(content or '')[:6000]}
+
+REGLAS DE FORMATO:
+- Responde ÚNICAMENTE con bloques HTML listos para insertar en el contenido (sin <html>, <head>, <body> ni markdown ```html).
+- Usa exactamente esta tarjeta HTML para cada uno de los 3 prompts:
+<div class="ai-image-prompt-box" style="background:#f5f3ff; border:2px dashed #8b5cf6; border-radius:10px; padding:14px 16px; margin:18px 0;">
+  <p style="margin:0 0 6px 0; color:#5b21b6; font-weight:700;">🎨 PROMPT SUGERIDO PARA IMAGEN #N (Midjourney / DALL-E 3 / Ideogram / Imagen 3)</p>
+  <p style="margin:0 0 6px 0; font-size:0.88rem; color:#334155;"><strong>Propósito pedagógico y ubicación recomendada:</strong> ...</p>
+  <p style="margin:0 0 8px 0; font-family:monospace; font-size:0.85rem; background:#ffffff; border:1px solid #ddd6fe; padding:10px; border-radius:6px; color:#1e1b4b;"><strong>Prompt (ES):</strong> Descripción visual sumamente detallada (sujeto, composición, estilo artístico/fotográfico, iluminación, paleta de colores, atmósfera, calidad 4K/8K, relación de aspecto 16:9).</p>
+  <p style="margin:0; font-family:monospace; font-size:0.85rem; background:#ffffff; border:1px solid #ddd6fe; padding:10px; border-radius:6px; color:#312e81;"><strong>Prompt (EN - óptimo para Midjourney/Ideogram):</strong> Same highly detailed visual prompt in English with cinematic lighting, crisp composition, editorial quality, --ar 16:9.</p>
+</div>"""
+        try:
+            response_text = call_ai([
+                {"role": "system", "content": "Eres un director de arte educativo y experto en prompts de imágenes IA."},
+                {"role": "user", "content": prompt}
+            ], max_tokens=2500, temperature=0.5)
+            cleaned = response_text.strip()
+            if cleaned.startswith("```html"): cleaned = cleaned[7:]
+            elif cleaned.startswith("```"): cleaned = cleaned[3:]
+            if cleaned.endswith("```"): cleaned = cleaned[:-3]
+            return jsonify({"status": "success", "data": cleaned.strip()})
+        except Exception as e:
+            return jsonify({"status": "error", "message": str(e)})
     
     actions = {
-        'improve': 'Mejora académicamente el siguiente texto, corrigiendo estilo y claridad.',
-        'expand': 'Expande y profundiza el siguiente texto académico, añadiendo más detalles y explicaciones rigurosas.',
-        'simplify': 'Simplifica el siguiente texto académico para que sea fácil de entender por un principiante.',
-        'examples': 'Agrega ejemplos prácticos y casos ilustrativos al siguiente concepto.'
+        'improve': 'Mejora académicamente el siguiente texto, corrigiendo estilo y claridad. CONSERVA intactos todos los bloques de PROMPT SUGERIDO PARA IMAGEN si existen.',
+        'expand': 'Expande y profundiza el siguiente texto académico, añadiendo más detalles y explicaciones rigurosas. CONSERVA intactos todos los bloques de PROMPT SUGERIDO PARA IMAGEN si existen.',
+        'simplify': 'Simplifica el siguiente texto académico para que sea fácil de entender por un principiante. CONSERVA intactos todos los bloques de PROMPT SUGERIDO PARA IMAGEN si existen.',
+        'examples': 'Agrega ejemplos prácticos y casos ilustrativos al siguiente concepto. CONSERVA intactos todos los bloques de PROMPT SUGERIDO PARA IMAGEN si existen.'
     }
     
     prompt = f"{actions.get(action, 'Mejora este texto')}:\n\n{content}\n\nResponde únicamente con el texto HTML resultante."
     
     try:
-        response_text = call_ai([{"role": "system", "content": "Eres un editor académico experto."}, {"role": "user", "content": prompt}], max_tokens=2000)
-        if response_text.startswith("```html"): response_text = response_text[7:]
-        if response_text.endswith("```"): response_text = response_text[:-3]
-        return jsonify({"status": "success", "data": response_text.strip()})
+        response_text = call_ai([{"role": "system", "content": "Eres un editor académico experto."}, {"role": "user", "content": prompt}], max_tokens=2500)
+        cleaned = response_text.strip()
+        if cleaned.startswith("```html"): cleaned = cleaned[7:]
+        elif cleaned.startswith("```"): cleaned = cleaned[3:]
+        if cleaned.endswith("```"): cleaned = cleaned[:-3]
+        return jsonify({"status": "success", "data": cleaned.strip()})
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)})
 
@@ -389,9 +426,21 @@ ESTRUCTURA OBLIGATORIA DEL CONTENIDO EN HTML:
    <p>Desarrollo conceptual exhaustivo (al menos 3 a 4 párrafos sustantivos) explicando principios, definiciones clave, modelos de referencia y estándares (ej. marcos normativos colombianos como CESU Acuerdo 01/2025, Decreto 1330/2019, lineamientos CNA, estándares ISO o directrices internacionales según el campo disciplinar).</p>
 4. <h4>II. Desarrollo Argumentativo y Mecanismos de Aplicación</h4>
    <p>Argumentación profunda sobre el 'cómo', el 'por qué' y los puntos críticos de control en la gestión o implementación.</p>
+   <div class="ai-image-prompt-box" style="background:#f5f3ff; border:2px dashed #8b5cf6; border-radius:10px; padding:14px 16px; margin:18px 0;">
+      <p style="margin:0 0 6px 0; color:#5b21b6; font-weight:700;">🎨 PROMPT SUGERIDO PARA IMAGEN #1 — Diagrama / Infografía Conceptual (Midjourney / DALL-E 3 / Ideogram / Imagen 3)</p>
+      <p style="margin:0 0 6px 0; font-size:0.88rem; color:#334155;"><strong>Propósito pedagógico:</strong> Explica qué concepto clave de la sección I y II ilustra esta imagen.</p>
+      <p style="margin:0 0 6px 0; font-family:monospace; font-size:0.84rem; background:#ffffff; border:1px solid #ddd6fe; padding:10px; border-radius:6px; color:#1e1b4b;"><strong>Prompt (ES):</strong> [Redacta aquí un prompt visual de altísima calidad, coherente con el tema, especificando estilo infográfico/editorial moderno, composición limpia, paleta institucional, iluminación y relación de aspecto 16:9].</p>
+      <p style="margin:0; font-family:monospace; font-size:0.84rem; background:#ffffff; border:1px solid #ddd6fe; padding:10px; border-radius:6px; color:#312e81;"><strong>Prompt (EN):</strong> [Redacta el mismo prompt detallado en inglés optimizado para Midjourney v6 / Ideogram / Imagen 3, terminando con --ar 16:9].</p>
+   </div>
 5. <h4>III. Casos de Estudio Aplicados y Ejemplos Prácticos Reales</h4>
    <div style="background:#f8fafc; border-left:4px solid #3b82f6; padding:15px; margin:15px 0; border-radius:0 8px 8px 0;">
       <p><strong>Caso Real / Simulación Institucional:</strong> Presenta una situación real o caso de estudio detallado con cifras, dilemas, toma de decisiones y lecciones aprendidas paso a paso.</p>
+   </div>
+   <div class="ai-image-prompt-box" style="background:#f5f3ff; border:2px dashed #8b5cf6; border-radius:10px; padding:14px 16px; margin:18px 0;">
+      <p style="margin:0 0 6px 0; color:#5b21b6; font-weight:700;">🎨 PROMPT SUGERIDO PARA IMAGEN #2 — Escena Editorial / Caso Aplicado (Midjourney / DALL-E 3 / Ideogram / Imagen 3)</p>
+      <p style="margin:0 0 6px 0; font-size:0.88rem; color:#334155;"><strong>Propósito pedagógico:</strong> Explica cómo esta escena visualiza la aplicación práctica del caso de estudio.</p>
+      <p style="margin:0 0 6px 0; font-family:monospace; font-size:0.84rem; background:#ffffff; border:1px solid #ddd6fe; padding:10px; border-radius:6px; color:#1e1b4b;"><strong>Prompt (ES):</strong> [Redacta aquí un prompt fotográfico/editorial hiperrealista y coherente con el caso de estudio, indicando encuadre, iluminación natural profesional, entorno y relación de aspecto 16:9].</p>
+      <p style="margin:0; font-family:monospace; font-size:0.84rem; background:#ffffff; border:1px solid #ddd6fe; padding:10px; border-radius:6px; color:#312e81;"><strong>Prompt (EN):</strong> [Redacta el mismo prompt detallado en inglés optimizado para Midjourney v6 / DALL-E 3 / Imagen 3, terminando con --ar 16:9].</p>
    </div>
 6. <h4>IV. Matriz Metodológica de Indicadores y Puntos de Control</h4>
    <table style="width:100%; border-collapse:collapse; margin:15px 0; font-size:0.9rem;">
@@ -425,7 +474,8 @@ ESTRUCTURA OBLIGATORIA DEL CONTENIDO EN HTML:
 REGLAS DE FORMATO:
 - Responde ÚNICAMENTE con el código HTML interno (usa <h3>, <h4>, <p>, <ul>, <li>, <strong>, <em>, <table>, <div>).
 - NO incluyas <html>, <head>, <body> ni bloques de markdown (evita ```html).
-- Extensión sustantiva: mínimo 800 a 1400 palabras de contenido docente denso y valioso.
+- NO inventes URLs ni etiquetas <img> rotas: en su lugar incluye SIEMPRE los 2 bloques <div class="ai-image-prompt-box"> con prompts detallados (en español e inglés) 100% coherentes con el contenido del tema para que el docente pueda generar las imágenes en una IA experta y luego insertarlas.
+- Extensión sustantiva: mínimo 900 a 1500 palabras de contenido docente denso y valioso.
 """
     try:
         response_text = call_ai([
@@ -508,8 +558,26 @@ INSTRUCCIONES METODOLÓGICAS DE REDACCIÓN:
 2. FUNDAMENTACIÓN TEÓRICA Y NORMATIVA: Articula los conceptos teóricos con el marco regulatorio y estándares contemporáneos (ej. Acuerdo 01 de 2025 CESU, Decreto 1330 de 2019, guías del CNA, normas ISO o buenas prácticas internacionales según la disciplina).
 3. CASOS REALES Y EJEMPLOS APLICADOS: Incluye de manera obligatoria al menos un caso de estudio o situación problemática real con datos simulados, análisis de causas, toma de decisiones y lecciones aprendidas.
 4. TABLAS Y MATRICES: Incorpora una matriz comparativa o tabla de indicadores/criterios de éxito en formato HTML.
-5. REFERENCIAS: Finaliza con un listado bibliográfico representativo en formato APA (7ma edición).
-6. FORMATO DE ENTREGA: Escribe directamente en código HTML semántico (<h3>, <h4>, <p>, <ul>, <li>, <strong>, <em>, <table>, <div> con estilos inline elegantes). No uses etiquetas <html>, <head> o <body> ni bloques de markdown con comillas triples."""
+5. PROMPTS DE IMÁGENES DE ALTA CALIDAD (OBLIGATORIO): NO pongas enlaces a imágenes. En su lugar, inserta al menos 2 bloques destacados con prompts profesionales (en español e inglés) listos para copiar y pegar en Midjourney v6, DALL-E 3, Ideogram o Google Imagen 3, describiendo estilo visual, composición, iluminación, paleta de colores y relación de aspecto 16:9, totalmente coherentes con el tema.
+6. REFERENCIAS: Finaliza con un listado bibliográfico representativo en formato APA (7ma edición).
+7. FORMATO DE ENTREGA: Escribe directamente en código HTML semántico (<h3>, <h4>, <p>, <ul>, <li>, <strong>, <em>, <table>, <div> con estilos inline elegantes). No uses etiquetas <html>, <head> o <body> ni bloques de markdown con comillas triples."""
+
+    # 3. Prompt Maestro para Generación de Imágenes de Alta Calidad (Midjourney / DALL-E 3 / Ideogram / Imagen 3)
+    prompt_imagenes = f"""[PROMPTS MAESTROS PARA GENERAR IMÁGENES DE ALTA CALIDAD CON IA]
+Curso: {course_name}
+Unidad: {unit_name}
+Tema: {topic_title}
+
+Usa cualquiera de los siguientes 3 prompts en Midjourney v6, DALL-E 3, Ideogram 2.0 o Google Imagen 3 (Nano Banana / Gemini Imagen) para crear recursos visuales coherentes con este tema y luego insértalos con el botón "🖼️ Imagen" del editor:
+
+1) INFOGRAFÍA / DIAGRAMA CONCEPTUAL (Para la sección de Fundamentación Teórica):
+Modern clean editorial infographic diagram illustrating the core framework of "{topic_title}" within "{unit_name}" ({course_name}), minimalist corporate academic design, deep navy blue (#1e3a8a), indigo and emerald accent palette on crisp white background, clear geometric hierarchy, balanced visual flow, vector flat-isometric style, ultra sharp, publication quality, no blurry text --ar 16:9
+
+2) FOTOGRAFÍA EDITORIAL REALISTA (Para la sección de Casos de Estudio Aplicados):
+High-end editorial photography of a diverse higher education and executive leadership team analyzing strategic dashboards and collaborative planning boards related to "{topic_title}", bright contemporary university boardroom with glass walls, natural daylight, shallow depth of field, authentic expressions, crisp 8K photorealistic detail, corporate magazine style --ar 16:9
+
+3) VISUALIZACIÓN METAFÓRICA / PORTADA DEL TEMA (Para encabezado del contenido):
+Conceptual 3D glassmorphism and light-architecture illustration representing "{topic_title}" and continuous quality excellence in "{course_name}", glowing interconnected nodes, refined sapphire blue, gold and slate tones, soft studio lighting, sleek modern academic aesthetic, ultra high resolution, clean composition with negative space --ar 16:9"""
 
     # 2. Prompt Maestro para Google NotebookLM (Audio Overview / Video Podcast Contextualizado)
     prompt_notebooklm = f"""[INSTRUCCIONES MAESTRAS PARA NOTEBOOKLM - DEEP DIVE AUDIO / VIDEO OVERVIEW]
@@ -541,7 +609,8 @@ DIRECTRICES PARA LA GENERACIÓN DEL PODCAST / VIDEO AUDIO:
             "unit_name": unit_name,
             "topic_title": topic_title,
             "prompt_redaccion": prompt_redaccion,
-            "prompt_notebooklm": prompt_notebooklm
+            "prompt_notebooklm": prompt_notebooklm,
+            "prompt_imagenes": prompt_imagenes
         }
     })
 

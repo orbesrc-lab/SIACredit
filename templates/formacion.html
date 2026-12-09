@@ -1720,8 +1720,9 @@
                 <button class="btn-editor-tool" onclick="promptInsertLink()" title="Insertar Enlace">🔗 Enlace</button>
                 <div style="width:1px; height:20px; background:#cbd5e1; margin:0 4px;"></div>
                 <div class="ai-editor-tools" style="display:inline-flex; gap:4px; align-items:center;">
-                    <button class="btn-editor-tool" onclick="generateTopicWithAiFromEditor()" title="Redactar clase magistral completa como profesor experto" style="background: linear-gradient(135deg, #4f46e5, #7c3aed); color:white; font-weight:700; border:none; padding:4px 10px; border-radius:6px; cursor:pointer;">✨ Redactar con IA</button>
-                    <button class="btn-editor-tool" onclick="openPromptsModalForCurrentTopic()" title="Ver y copiar Prompts para NotebookLM y ChatGPT" style="background: linear-gradient(135deg, #0284c7, #0369a1); color:white; font-weight:700; border:none; padding:4px 10px; border-radius:6px; cursor:pointer;">📋 Prompts NotebookLM</button>
+                    <button class="btn-editor-tool" onclick="generateTopicWithAiFromEditor()" title="Redactar clase magistral completa como profesor experto (incluye prompts de imagen)" style="background: linear-gradient(135deg, #4f46e5, #7c3aed); color:white; font-weight:700; border:none; padding:4px 10px; border-radius:6px; cursor:pointer;">✨ Redactar con IA</button>
+                    <button class="btn-editor-tool" onclick="insertImagePromptsWithAi()" title="Generar e insertar 3 prompts profesionales de imágenes coherentes con este contenido" style="background: linear-gradient(135deg, #7c3aed, #db2777); color:white; font-weight:700; border:none; padding:4px 10px; border-radius:6px; cursor:pointer;">🎨 Prompts Imagen</button>
+                    <button class="btn-editor-tool" onclick="openPromptsModalForCurrentTopic()" title="Ver y copiar Prompts para NotebookLM, Redacción e Imágenes" style="background: linear-gradient(135deg, #0284c7, #0369a1); color:white; font-weight:700; border:none; padding:4px 10px; border-radius:6px; cursor:pointer;">📋 Prompts IA</button>
                     <button class="btn-editor-tool" onclick="improveWithAi('improve')" title="Mejorar redacción con IA" style="color:#8b5cf6;"><i class="fas fa-magic"></i> Mejorar</button>
                     <button class="btn-editor-tool" onclick="improveWithAi('expand')" title="Expandir contenido con IA" style="color:#8b5cf6;"><i class="fas fa-expand-alt"></i> Expandir</button>
                     <button class="btn-editor-tool" onclick="improveWithAi('simplify')" title="Simplificar contenido con IA" style="color:#8b5cf6;"><i class="fas fa-compress-alt"></i> Simplificar</button>
@@ -1760,12 +1761,15 @@
             </div>
 
             <!-- Selector de Pestañas -->
-            <div style="display:flex; gap:10px; border-bottom:2px solid #e2e8f0; margin-bottom:15px;">
-                <button id="tabBtnPromptNotebookLM" class="tab-btn-prompt active" onclick="switchPromptTab('notebooklm')" style="padding:10px 18px; border:none; background:transparent; font-weight:700; font-size:0.92rem; color:#1e3a8a; border-bottom:3px solid #1e3a8a; cursor:pointer; display:flex; align-items:center; gap:8px;">
-                    <span>🎙️</span> Prompt Google NotebookLM (Video / Audio Overview)
+            <div style="display:flex; gap:10px; border-bottom:2px solid #e2e8f0; margin-bottom:15px; flex-wrap:wrap;">
+                <button id="tabBtnPromptNotebookLM" class="tab-btn-prompt active" onclick="switchPromptTab('notebooklm')" style="padding:10px 16px; border:none; background:transparent; font-weight:700; font-size:0.9rem; color:#1e3a8a; border-bottom:3px solid #1e3a8a; cursor:pointer; display:flex; align-items:center; gap:8px;">
+                    <span>🎙️</span> NotebookLM (Video / Audio)
                 </button>
-                <button id="tabBtnPromptRedaccion" class="tab-btn-prompt" onclick="switchPromptTab('redaccion')" style="padding:10px 18px; border:none; background:transparent; font-weight:600; font-size:0.92rem; color:#64748b; cursor:pointer; display:flex; align-items:center; gap:8px;">
-                    <span>✍️</span> Prompt Redacción Docente Experta (ChatGPT / Claude / Gemini)
+                <button id="tabBtnPromptRedaccion" class="tab-btn-prompt" onclick="switchPromptTab('redaccion')" style="padding:10px 16px; border:none; background:transparent; font-weight:600; font-size:0.9rem; color:#64748b; cursor:pointer; display:flex; align-items:center; gap:8px;">
+                    <span>✍️</span> Redacción Docente (LLMs)
+                </button>
+                <button id="tabBtnPromptImagenes" class="tab-btn-prompt" onclick="switchPromptTab('imagenes')" style="padding:10px 16px; border:none; background:transparent; font-weight:600; font-size:0.9rem; color:#64748b; cursor:pointer; display:flex; align-items:center; gap:8px;">
+                    <span>🎨</span> Prompts de Imágenes (IA Visual)
                 </button>
             </div>
 
@@ -1790,12 +1794,25 @@
             <!-- Contenido Pestaña 2: Redacción Docente -->
             <div id="promptTabContentRedaccion" style="display:none; flex:1; flex-direction:column; overflow:hidden;">
                 <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:10px; padding:12px 16px; margin-bottom:12px; font-size:0.85rem; color:#166534;">
-                    <strong>Instrucciones de Redacción:</strong> Copia este prompt maestro y pégalo en ChatGPT (GPT-4o), Claude 3.5 Sonnet o Gemini. El modelo responderá con una clase magistral profunda en código HTML. Luego solo pega el resultado en el botón <em>📝 HTML</em> del editor de temas para reemplazarlo.
+                    <strong>Instrucciones de Redacción:</strong> Copia este prompt maestro y pégalo en ChatGPT (GPT-4o), Claude 3.5 Sonnet o Gemini. El modelo responderá con una clase magistral profunda en código HTML (incluyendo prompts de imagen). Luego solo pega el resultado en el botón <em>📝 HTML</em> del editor de temas para reemplazarlo.
                 </div>
                 <textarea id="promptTextRedaccion" readonly style="flex:1; min-height:220px; border:1px solid #cbd5e1; border-radius:10px; padding:14px; font-family:monospace; font-size:0.88rem; line-height:1.5; background:#f8fafc; color:#0f172a; resize:none;"></textarea>
                 <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px;">
                     <button class="btn-primary" onclick="copyPromptToClipboard('promptTextRedaccion', this)" style="background:linear-gradient(135deg, #059669, #10b981); border:none; padding:10px 22px; font-weight:700; border-radius:8px; display:inline-flex; align-items:center; gap:8px; cursor:pointer;">
                         📋 Copiar Prompt de Redacción
+                    </button>
+                </div>
+            </div>
+
+            <!-- Contenido Pestaña 3: Prompts de Imágenes -->
+            <div id="promptTabContentImagenes" style="display:none; flex:1; flex-direction:column; overflow:hidden;">
+                <div style="background:#f5f3ff; border:1px solid #ddd6fe; border-radius:10px; padding:12px 16px; margin-bottom:12px; font-size:0.85rem; color:#5b21b6;">
+                    <strong>Instrucciones para IA de Imágenes:</strong> Copia cualquiera de estos 3 prompts profesionales (infografía conceptual, fotografía editorial o portada 3D) y pégalo en <strong>Midjourney, DALL-E 3, Ideogram o Google Imagen 3</strong> para generar imágenes de alta calidad coherentes con este tema. Luego súbelas con el botón <em>🖼️ Imagen</em> del editor.
+                </div>
+                <textarea id="promptTextImagenes" readonly style="flex:1; min-height:220px; border:1px solid #cbd5e1; border-radius:10px; padding:14px; font-family:monospace; font-size:0.88rem; line-height:1.5; background:#f8fafc; color:#0f172a; resize:none;"></textarea>
+                <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px;">
+                    <button class="btn-primary" onclick="copyPromptToClipboard('promptTextImagenes', this)" style="background:linear-gradient(135deg, #7c3aed, #db2777); border:none; padding:10px 22px; font-weight:700; border-radius:8px; display:inline-flex; align-items:center; gap:8px; cursor:pointer;">
+                        📋 Copiar Prompts de Imágenes
                     </button>
                 </div>
             </div>
@@ -7176,6 +7193,51 @@
         }
     }
 
+    async function insertImagePromptsWithAi() {
+        const editorBox = document.getElementById('richTextEditorBox');
+        const content = editorBox.innerHTML || '';
+        const uIdx = parseInt(document.getElementById('editorUnitIdx').value);
+        const tIdx = parseInt(document.getElementById('editorTopicIdx').value);
+        let topicTitle = '';
+        let courseName = activeCourse ? (activeCourse.title || '') : '';
+        if (activeCourse && !isNaN(uIdx) && !isNaN(tIdx) && activeCourse.units && activeCourse.units[uIdx]) {
+            const rawT = (activeCourse.units[uIdx].topics || [])[tIdx];
+            topicTitle = typeof rawT === 'string' ? rawT : (rawT && rawT.title ? rawT.title : '');
+        }
+        if (!content.trim() && !topicTitle) {
+            alert("Escribe o genera primero el contenido del tema para crear prompts de imagen coherentes.");
+            return;
+        }
+        const originalBg = editorBox.style.background;
+        editorBox.style.background = '#f5f3ff';
+        editorBox.style.opacity = '0.7';
+        try {
+            const resp = await authFetch('/api/ai/course/improve', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'image_prompts',
+                    content: content,
+                    topic_title: topicTitle,
+                    course_name: courseName
+                })
+            });
+            const res = await resp.json();
+            if (res.status === 'error') {
+                alert("Error de IA: " + res.message);
+            } else if (res.data) {
+                editorBox.innerHTML = content + '\n<hr style="border:none; border-top:1px dashed #cbd5e1; margin:22px 0;">\n' + res.data;
+                editorBox.scrollTop = editorBox.scrollHeight;
+            }
+        } catch (e) {
+            console.error(e);
+            alert("Error al generar los prompts de imagen con IA.");
+        } finally {
+            editorBox.style.background = originalBg;
+            editorBox.style.opacity = '1';
+        }
+    }
+
     // =========================================================================
     // MÓDULO DOCTOR IA DE CURSOS, RECUPERACIÓN & NOTEBOOKLM PROMPTS
     // =========================================================================
@@ -7445,6 +7507,8 @@
                 document.getElementById('aiPromptsModalSubtitle').textContent = `Curso: ${courseName} • Listos para copiar y usar en NotebookLM o LLMs`;
                 document.getElementById('promptTextNotebookLM').value = d.prompt_notebooklm;
                 document.getElementById('promptTextRedaccion').value = d.prompt_redaccion;
+                const imgArea = document.getElementById('promptTextImagenes');
+                if (imgArea) imgArea.value = d.prompt_imagenes || '';
                 
                 switchPromptTab('notebooklm');
                 document.getElementById('aiPromptsModal').style.display = 'flex';
@@ -7462,23 +7526,30 @@
     function switchPromptTab(tab) {
         const tabNLM = document.getElementById('tabBtnPromptNotebookLM');
         const tabRed = document.getElementById('tabBtnPromptRedaccion');
+        const tabImg = document.getElementById('tabBtnPromptImagenes');
         const contentNLM = document.getElementById('promptTabContentNotebookLM');
         const contentRed = document.getElementById('promptTabContentRedaccion');
-        
+        const contentImg = document.getElementById('promptTabContentImagenes');
+
+        [tabNLM, tabRed, tabImg].forEach(el => {
+            if (!el) return;
+            el.style.color = '#64748b';
+            el.style.borderBottom = 'none';
+            el.style.fontWeight = '600';
+        });
+        [contentNLM, contentRed, contentImg].forEach(el => {
+            if (el) el.style.display = 'none';
+        });
+
         if (tab === 'notebooklm') {
-            tabNLM.style.color = '#1e3a8a';
-            tabNLM.style.borderBottom = '3px solid #1e3a8a';
-            tabRed.style.color = '#64748b';
-            tabRed.style.borderBottom = 'none';
-            contentNLM.style.display = 'flex';
-            contentRed.style.display = 'none';
+            if (tabNLM) { tabNLM.style.color = '#1e3a8a'; tabNLM.style.borderBottom = '3px solid #1e3a8a'; tabNLM.style.fontWeight = '700'; }
+            if (contentNLM) contentNLM.style.display = 'flex';
+        } else if (tab === 'imagenes') {
+            if (tabImg) { tabImg.style.color = '#7c3aed'; tabImg.style.borderBottom = '3px solid #7c3aed'; tabImg.style.fontWeight = '700'; }
+            if (contentImg) contentImg.style.display = 'flex';
         } else {
-            tabRed.style.color = '#15803d';
-            tabRed.style.borderBottom = '3px solid #15803d';
-            tabNLM.style.color = '#64748b';
-            tabNLM.style.borderBottom = 'none';
-            contentRed.style.display = 'flex';
-            contentNLM.style.display = 'none';
+            if (tabRed) { tabRed.style.color = '#15803d'; tabRed.style.borderBottom = '3px solid #15803d'; tabRed.style.fontWeight = '700'; }
+            if (contentRed) contentRed.style.display = 'flex';
         }
     }
 
