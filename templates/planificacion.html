@@ -3603,7 +3603,11 @@
         }
 
         function _findActivityInTree(actId) {
-            for (const ax of (planningTree || [])) {
+            if (typeof nodeDataMap !== 'undefined' && nodeDataMap[`activity-${actId}`]) {
+                return nodeDataMap[`activity-${actId}`];
+            }
+            const treeArr = Array.isArray(fullTreeData) ? fullTreeData : [];
+            for (const ax of treeArr) {
                 for (const st of (ax.strategies || [])) {
                     for (const go of (st.general_objectives || [])) {
                         for (const so of (go.specific_objectives || [])) {
