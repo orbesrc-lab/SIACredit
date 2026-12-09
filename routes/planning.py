@@ -1020,6 +1020,154 @@ def _extract_plan_document_text(file_storage):
     return "\n\n".join(text_parts).strip()
 
 
+def _repair_truncated_json(text):
+    """Intenta cerrar un JSON truncado recortando hasta el último objeto/valor completo y cerrando la pila de llaves/corchetes."""
+    s = text.strip()
+    start = s.find('{')
+    if start == -1:
+        return s
+    s = s[start:]
+
+    # Quitar comas colgantes antes de cierre
+    s = re.sub(r',\s*([\}\]])', r'\1', s)
+
+    def _close_open_delimiters(chunk):
+        stack = []
+        in_str = False
+        esc = False
+        for ch in chunk:
+            if esc:
+                esc = False
+                continue
+            if ch == '\\' and in_str:
+                esc = True
+                continue
+            if ch == '"':
+                in_str = not in_str
+                continue
+            if in_str:
+                continue
+            if ch in '{[':
+                stack.append('}' if ch == '{' else ']')
+            elif ch in '}]':
+                if stack and stack[-1] == ch:
+                    stack.pop()
+        out = chunk.rstrip()
+        if in_str:
+            out += '"'
+        out = re.sub(r'[:,]\s*$', '', out)
+        out = re.sub(r',\s*([\}\]])', r'\1', out)
+        return out + ''.join(reversed(stack))
+
+    # Intentar cerrando directamente, o retrocediendo hasta el último '}' válido
+    candidate = _close_open_delimiters(s)
+    try:
+        return json.loads(candidate)
+    except Exception:
+        pass
+
+    pos = len(s)
+    for _ in range(40):
+        pos = s.rfind('}', 0, pos)
+        if pos <= 10:
+            break
+        sub = s[:pos + 1]
+        cand = _close_open_delimiters(sub)
+        try:
+            return json.loads(cand)
+        except Exception:
+            continue
+    return None
+
+
+def _safe_parse_pdi_json(raw_text):
+    """Parsea JSON devuelto por la IA con auto-reparación ante comas sobrantes, comillas internas o truncamiento."""
+    cleaned = re.sub(r'^```(?:json)?\s*', '', (raw_text or '').strip(), flags=re.IGNORECASE)
+    cleaned = re.sub(r'\s*```$', '', cleaned).strip()
+    start = cleaned.find('{')
+    if start != -1:
+        cleaned = cleaned[start:]
+
+    # 1. Intento directo
+    try:
+        return json.loads(cleaned)
+    except Exception:
+        pass
+
+    # 2. Limpieza de comas colgantes y saltos de línea/tabs crudos
+    norm = re.sub(r',\s*([\}\]])', r'\1', cleaned)
+    norm = norm.replace('\r\n', '\n').replace('\t', ' ')
+    try:
+        return json.loads(norm)
+    except json.JSONDecodeError as err:
+        # 3. Reparación iterativa de comillas dobles sin escapar dentro de strings (Expecting ',' delimiter)
+        fixed = norm
+        for _ in range(25):
+            try:
+                return json.loads(fixed)
+            except json.JSONDecodeError as e2:
+                idx = e2.pos
+                if idx <= 0 or idx >= len(fixed):
+                    break
+                # Buscar la comilla doble problemática justo antes de e2.pos y escaparla
+                q_pos = fixed.rfind('"', max(0, idx - 80), idx)
+                if q_pos != -1 and (q_pos == 0 or fixed[q_pos - 1] != '\\'):
+                    fixed = fixed[:q_pos] + '\\"' + fixed[q_pos + 1:]
+                else:
+                    break
+
+        # 4. Rescate por truncamiento cerrando llaves/corchetes desde el último bloque completo
+        repaired = _repair_truncated_json(norm)
+        if isinstance(repaired, dict) and repaired.get('axes'):
+            return repaired
+        raise err
+
+
+def _hydrate_pdi_annual_goals(axes, anio_inicio, anio_fin):
+    """Construye automáticamente metas_anuales por año a partir de meta_numerica y el rango de fechas de cada actividad."""
+    for ax in (axes or []):
+        for st in (ax.get('strategies') or []):
+            for go in (st.get('general_objectives') or []):
+                for so in (go.get('specific_objectives') or []):
+                    for act in (so.get('activities') or []):
+                        s_yr = anio_inicio
+                        e_yr = anio_fin
+                        try:
+                            if act.get('start_date') and len(str(act['start_date'])) >= 4:
+                                s_yr = int(str(act['start_date'])[:4])
+                            if act.get('end_date') and len(str(act['end_date'])) >= 4:
+                                e_yr = int(str(act['end_date'])[:4])
+                        except (TypeError, ValueError):
+                            pass
+                        if e_yr < s_yr:
+                            e_yr = s_yr
+                        if e_yr - s_yr > 10:
+                            e_yr = s_yr + 10
+
+                        try:
+                            meta_num = float(act.get('meta_numerica') or 100)
+                        except (TypeError, ValueError):
+                            meta_num = 100.0
+                        act['meta_numerica'] = meta_num
+                        act.setdefault('unidad', '%')
+                        act.setdefault('is_strategic', (e_yr > s_yr) or True)
+
+                        existing_annual = act.get('metas_anuales')
+                        compact_annual = act.get('anuales')
+                        if isinstance(compact_annual, dict) and compact_annual:
+                            act['metas_anuales'] = {
+                                str(y): {'meta': float(v or 0), 'logrado': 0, 'observaciones': ''}
+                                for y, v in compact_annual.items()
+                            }
+                        elif not isinstance(existing_annual, dict) or not existing_annual:
+                            yrs = [str(y) for y in range(s_yr, e_yr + 1)]
+                            per_yr = round(meta_num / len(yrs), 2) if yrs else meta_num
+                            act['metas_anuales'] = {
+                                y: {'meta': per_yr, 'logrado': 0, 'observaciones': ''} for y in yrs
+                            }
+    return axes
+
+
 @planning_bp.route('/api/planning/import_pdi/analyze', methods=['POST'])
 @require_permission('planificacion')
 def analyze_pdi_document():
@@ -1049,15 +1197,13 @@ def analyze_pdi_document():
             full_text = full_text[:32000] + "\n\n[... SECCIÓN INTERMEDIA RESUMIDA ...]\n\n" + full_text[-10000:]
 
         years_list = [str(y) for y in range(anio_inicio, min(anio_fin, anio_inicio + 9) + 1)]
-        years_json_example = ", ".join([f'"{y}": {{"meta": 25, "logrado": 0}}' for y in years_list])
 
         system_prompt = (
             "Eres un Consultor Experto en Planeación Estratégica Institucional y Planes de Desarrollo (PDI / Planes Corporativos). "
-            "Tu misión es analizar un Plan de Desarrollo ya aprobado por los órganos de gobierno de una organización/institución "
-            "y transformarlo fielmente en la estructura jerárquica exacta del sistema SKEL: "
-            "Ejes Estratégicos -> Estrategias/Programas -> Objetivos Generales -> Objetivos Específicos (con indicador) -> Actividades/Proyectos "
-            "(con fechas reales, meta cuantificable, presupuesto, responsable sugerido y desglose anual de metas si es estratégico/multianual). "
-            "Responde EXCLUSIVAMENTE con un JSON válido, sin comentarios ni bloques markdown."
+            "Analiza el Plan de Desarrollo aprobado y transfórmalo fielmente en la estructura jerárquica de SKEL: "
+            "Ejes Estratégicos -> Estrategias -> Objetivos Generales -> Objetivos Específicos -> Actividades/Proyectos. "
+            "REGLAS DE FORMATO ESTRICTAS: Responde ÚNICAMENTE con JSON sintácticamente válido (RFC 8259), compacto, sin bloques markdown, "
+            "sin comentarios y SIN comillas dobles sin escapar dentro de los textos (usa comillas simples '...' si citas algo)."
         )
 
         user_prompt = f"""Analiza el siguiente Plan de Desarrollo aprobado y extrae su estructura completa y fiel:
@@ -1067,46 +1213,45 @@ def analyze_pdi_document():
 CONTENIDO DEL DOCUMENTO DEL PLAN DE DESARROLLO:
 {full_text}
 
-Devuelve ÚNICAMENTE un JSON válido con esta estructura EXACTA:
+Devuelve ÚNICAMENTE un JSON válido y compacto con esta estructura EXACTA (NO incluyas el campo metas_anuales repetido por año, el sistema lo distribuirá automáticamente a partir de meta_numerica y fechas):
 {{
   "plan_meta": {{
     "nombre_plan": "Nombre oficial del Plan de Desarrollo detectado",
-    "acto_aprobacion": "Acuerdo / Resolución / Acta de aprobación si aparece en el documento",
+    "acto_aprobacion": "Acuerdo o Resolución de aprobación si aparece",
     "anio_inicio": {anio_inicio},
     "anio_fin": {anio_fin},
-    "resumen_ejecutivo": "Resumen ejecutivo en 2-3 líneas del enfoque del plan"
+    "resumen_ejecutivo": "Resumen ejecutivo breve (máx 2 líneas)"
   }},
   "axes": [
     {{
-      "name": "Nombre del Eje Estratégico (Ej: Eje 1. Excelencia Académica / Transformación Digital)",
-      "description": "Descripción y propósito del eje",
+      "name": "Nombre del Eje Estratégico",
+      "description": "Propósito breve del eje",
       "strategies": [
         {{
-          "description": "Nombre o descripción de la Estrategia / Línea / Programa estratégico",
+          "description": "Estrategia o Programa estratégico",
           "weight_percentage": 50,
           "quadrant": "PDI",
           "general_objectives": [
             {{
               "description": "Objetivo General concreto",
-              "alignment_pdi": "Referencia al plan o acuerdo (ej: PDI {anio_inicio}-{anio_fin})",
+              "alignment_pdi": "PDI {anio_inicio}-{anio_fin}",
               "specific_objectives": [
                 {{
                   "description": "Objetivo Específico o Proyecto",
                   "weight_percentage": 50,
-                  "indicator_type": "Porcentaje / Número / Índice",
-                  "indicator_description": "Descripción del indicador de resultado",
+                  "indicator_type": "Porcentaje",
+                  "indicator_description": "Indicador de resultado",
                   "activities": [
                     {{
                       "description": "Actividad o proyecto ejecutable concreto",
                       "start_date": "{anio_inicio}-01-15",
                       "end_date": "{anio_fin}-12-15",
-                      "goal": "Meta clara y verificable (ej: 100% de programas actualizados / 4 laboratorios)",
+                      "goal": "Meta verificable del documento",
                       "meta_numerica": 100,
                       "unidad": "%",
                       "financial_budget": 0,
-                      "responsible_suggested": "Cargo o dependencia sugerida en el documento",
-                      "is_strategic": true,
-                      "metas_anuales": {{{years_json_example}}}
+                      "responsible_suggested": "Dependencia o cargo sugerido",
+                      "is_strategic": true
                     }}
                   ]
                 }}
@@ -1120,23 +1265,20 @@ Devuelve ÚNICAMENTE un JSON válido con esta estructura EXACTA:
 }}
 
 REGLAS CRÍTICAS:
-1. Respeta fielmente los ejes, proyectos, metas, fechas y presupuestos reales presentes en el documento.
-2. Si una actividad/proyecto abarca varios años o es estratégica, marca "is_strategic": true y distribuye su "meta_numerica" de manera coherente en "metas_anuales" para cada año del horizonte ({', '.join(years_list)}).
-3. Todas las fechas deben estar en formato YYYY-MM-DD dentro del horizonte del plan.
-4. Asegura que los pesos (weight_percentage) de estrategias dentro de cada eje y de objetivos específicos dentro de cada objetivo general sumen aproximadamente 100."""
+1. Respeta fielmente TODOS los ejes, estrategias, objetivos, metas y fechas reales del documento.
+2. Sé conciso en las descripciones (1 oración clara por elemento) para que el JSON complete el 100% del plan sin truncarse.
+3. Todas las fechas deben ir en formato YYYY-MM-DD dentro de {anio_inicio}-{anio_fin}.
+4. Nunca uses comillas dobles (") dentro de ningún texto; usa comillas simples (') si es necesario."""
 
         raw = call_ai(
             [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
-            max_tokens=16384,
+            max_tokens=32768,
             temperature=0.2,
             inst_id=inst_id
         )
-        cleaned = re.sub(r'^```(?:json)?\s*', '', (raw or '').strip(), flags=re.IGNORECASE)
-        cleaned = re.sub(r'\s*```$', '', cleaned).strip()
-        m = re.search(r'\{[\s\S]*\}', cleaned)
-        parsed = json.loads(m.group(0) if m else cleaned)
+        parsed = _safe_parse_pdi_json(raw)
 
-        axes = parsed.get('axes') or []
+        axes = _hydrate_pdi_annual_goals(parsed.get('axes') or [], anio_inicio, anio_fin)
         if not axes:
             return jsonify({'status': 'error', 'message': 'La IA no pudo identificar ejes estratégicos en el documento.'}), 422
 
