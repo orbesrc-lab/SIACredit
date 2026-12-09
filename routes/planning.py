@@ -1172,10 +1172,178 @@ def _hydrate_pdi_annual_goals(axes, anio_inicio, anio_fin):
     return axes
 
 
+def _build_fallback_deployment_for_project(proj, anio_inicio, anio_fin):
+    """Despliegue determinístico de respaldo (2 OE x 2 actividades secuenciales) si un lote de Etapa 2 fallara."""
+    p_name = (proj.get('description') or 'Proyecto Estratégico').strip()
+    p_goal = (proj.get('goal') or '100% de cumplimiento del proyecto').strip()
+    p_resp = (proj.get('responsible_suggested') or '').strip()
+    p_ind = (proj.get('indicator_description') or f'Porcentaje de avance de {p_name[:60]}').strip()
+    try:
+        p_budget = float(proj.get('financial_budget') or 0)
+    except (TypeError, ValueError):
+        p_budget = 0.0
+    mid_yr = min(anio_fin, anio_inicio + max(1, (anio_fin - anio_inicio) // 2))
+    return [
+        {
+            "description": f"Diseñar y estructurar la fase técnica y operativa de: {p_name}",
+            "weight_percentage": 50,
+            "indicator_type": "Porcentaje",
+            "indicator_description": f"Nivel de estructuración y puesta en marcha ({p_ind})",
+            "activities": [
+                {
+                    "description": f"1. Diagnóstico de línea base y formulación técnica para {p_name}",
+                    "start_date": f"{anio_inicio}-01-15",
+                    "end_date": f"{anio_inicio}-12-15",
+                    "goal": f"Documento técnico y línea base aprobada ({p_goal})",
+                    "meta_numerica": 100,
+                    "unidad": "%",
+                    "financial_budget": round(p_budget * 0.3, 2),
+                    "responsible_suggested": p_resp,
+                    "is_strategic": True
+                },
+                {
+                    "description": f"2. Implementación y despliegue operativo de {p_name}",
+                    "start_date": f"{min(anio_fin, anio_inicio + 1)}-01-15",
+                    "end_date": f"{mid_yr}-12-15",
+                    "goal": p_goal,
+                    "meta_numerica": 100,
+                    "unidad": "%",
+                    "financial_budget": round(p_budget * 0.5, 2),
+                    "responsible_suggested": p_resp,
+                    "is_strategic": True
+                }
+            ]
+        },
+        {
+            "description": f"Evaluar impacto, asegurar sostenibilidad y consolidar resultados de: {p_name}",
+            "weight_percentage": 50,
+            "indicator_type": "Porcentaje",
+            "indicator_description": p_ind,
+            "activities": [
+                {
+                    "description": f"1. Seguimiento anual de indicadores y ajustes de mejora continua para {p_name}",
+                    "start_date": f"{mid_yr}-01-15",
+                    "end_date": f"{anio_fin}-06-30",
+                    "goal": f"Informes anuales de seguimiento y mejora ({p_goal})",
+                    "meta_numerica": 100,
+                    "unidad": "%",
+                    "financial_budget": round(p_budget * 0.1, 2),
+                    "responsible_suggested": p_resp,
+                    "is_strategic": True
+                },
+                {
+                    "description": f"2. Evaluación final de impacto y cierre verificable de metas de {p_name}",
+                    "start_date": f"{anio_fin}-07-01",
+                    "end_date": f"{anio_fin}-12-15",
+                    "goal": p_goal,
+                    "meta_numerica": 100,
+                    "unidad": "%",
+                    "financial_budget": round(p_budget * 0.1, 2),
+                    "responsible_suggested": p_resp,
+                    "is_strategic": True
+                }
+            ]
+        }
+    ]
+
+
+def _deploy_projects_batch_ai(axis_name, batch_projects, anio_inicio, anio_fin, inst_id):
+    """Etapa 2: despliega un lote de proyectos (Objetivos Generales) en máx 3 Objetivos Específicos y máx 3 Actividades secuenciales."""
+    sys_p = (
+        "Eres un Director Experto en Planeación Estratégica y Formulación de Proyectos Institucionales. "
+        "Para cada proyecto entregado (que es un Objetivo General), debes desplegarlo analíticamente en: "
+        "- Entre 2 y MÁXIMO 3 Objetivos Específicos (pesos deben sumar 100%). "
+        "- Entre 2 y MÁXIMO 3 Actividades por cada Objetivo Específico, ordenadas en SECUENCIA LÓGICA temporal y operativa "
+        "(1. Diagnóstico/Diseño -> 2. Implementación/Ejecución -> 3. Seguimiento/Evaluación/Cierre), con fechas escalonadas reales. "
+        "NO cambies ni resumas el código ni el nombre del proyecto. Responde SOLO con JSON válido (RFC 8259), sin markdown y sin comillas dobles internas."
+    )
+    compact_in = [
+        {
+            "pid": p["_pid"],
+            "proyecto": p.get("description", ""),
+            "meta_pdi": p.get("goal", ""),
+            "indicador_pdi": p.get("indicator_description", ""),
+            "responsable_pdi": p.get("responsible_suggested", ""),
+            "presupuesto": p.get("financial_budget", 0)
+        }
+        for p in batch_projects
+    ]
+    usr_p = f"""Eje Estratégico: {axis_name}
+Horizonte del Plan: {anio_inicio} - {anio_fin}
+
+PROYECTOS (OBJETIVOS GENERALES) A DESPLEGAR EN SECUENCIA LÓGICA:
+{json.dumps(compact_in, ensure_ascii=False)}
+
+Devuelve ÚNICAMENTE un JSON válido con esta estructura EXACTA:
+{{
+  "deployments": [
+    {{
+      "pid": "p_0",
+      "specific_objectives": [
+        {{
+          "description": "Objetivo específico concreto y medible (MÁXIMO 3 por proyecto)",
+          "weight_percentage": 50,
+          "indicator_type": "Porcentaje",
+          "indicator_description": "Indicador verificable",
+          "activities": [
+            {{
+              "description": "Paso 1 en secuencia lógica: Diagnóstico / Diseño...",
+              "start_date": "{anio_inicio}-01-15",
+              "end_date": "{min(anio_fin, anio_inicio + 1)}-12-15",
+              "goal": "Meta concreta verificable",
+              "meta_numerica": 100,
+              "unidad": "%",
+              "financial_budget": 0,
+              "responsible_suggested": "Dependencia o cargo",
+              "is_strategic": true
+            }}
+          ]
+        }}
+      ]
+    }}
+  ]
+}}
+
+REGLAS ESTRICTAS:
+1. Incluye TODOS los pid recibidos ({len(batch_projects)} proyectos).
+2. MÁXIMO 3 specific_objectives por proyecto (idealmente 2 o 3).
+3. MÁXIMO 3 activities por cada specific_objective (idealmente 2 o 3), siempre en SECUENCIA LÓGICA con fechas progresivas dentro de {anio_inicio}-{anio_fin}.
+4. Nunca uses comillas dobles dentro de los textos (usa comillas simples)."""
+
+    try:
+        raw = call_ai(
+            [{"role": "system", "content": sys_p}, {"role": "user", "content": usr_p}],
+            max_tokens=24576,
+            temperature=0.2,
+            inst_id=inst_id
+        )
+        parsed = _safe_parse_pdi_json(raw)
+        dep_map = {}
+        for d in (parsed.get("deployments") or []):
+            pid = d.get("pid")
+            sos = (d.get("specific_objectives") or [])[:3]
+            clean_sos = []
+            for so in sos:
+                if not isinstance(so, dict):
+                    continue
+                so_copy = dict(so)
+                so_copy["activities"] = [a for a in (so.get("activities") or []) if isinstance(a, dict)][:3]
+                if so_copy["activities"]:
+                    clean_sos.append(so_copy)
+            if pid and clean_sos:
+                dep_map[pid] = clean_sos
+        return dep_map
+    except Exception as e:
+        print(f"[PDI Stage 2 Batch Warning] {axis_name}: {e}")
+        return {}
+
+
 @planning_bp.route('/api/planning/import_pdi/analyze', methods=['POST'])
 @require_permission('planificacion')
 def analyze_pdi_document():
-    """Analiza con IA un Plan de Desarrollo (PDF, Excel, Word o texto) y lo convierte a la estructura oficial del módulo."""
+    """Analiza profundamente en 2 etapas un Plan de Desarrollo (PDF, Excel, Word o texto) respetando literalmente
+    sus ejes y TODOS sus proyectos articulados, desplegándolos en máx 3 objetivos específicos y máx 3 actividades secuenciales."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
     try:
         inst_id = get_active_inst_id(request.form.get('inst_id'))
         plan_name = (request.form.get('plan_name') or '').strip()
@@ -1196,70 +1364,53 @@ def analyze_pdi_document():
         if len(full_text) < 40:
             return jsonify({'status': 'error', 'message': 'El archivo o texto no contiene información suficiente para analizar el Plan de Desarrollo.'}), 400
 
-        # Recortar preservando inicio y final si es muy extenso
-        if len(full_text) > 42000:
-            full_text = full_text[:32000] + "\n\n[... SECCIÓN INTERMEDIA RESUMIDA ...]\n\n" + full_text[-10000:]
+        # Preservar el documento completo (hasta 140,000 chars sin mutilar tablas intermedias de proyectos)
+        if len(full_text) > 140000:
+            full_text = full_text[:115000] + "\n\n[... ANEXO FINAL ...]\n\n" + full_text[-25000:]
 
-        years_list = [str(y) for y in range(anio_inicio, min(anio_fin, anio_inicio + 9) + 1)]
-
-        system_prompt = (
-            "Eres un Consultor Experto en Planeación Estratégica Institucional y Planes de Desarrollo (PDI / Planes Corporativos). "
-            "Analiza el Plan de Desarrollo aprobado y transfórmalo fielmente en la estructura jerárquica de SKEL: "
-            "Ejes Estratégicos -> Estrategias -> Objetivos Generales -> Objetivos Específicos -> Actividades/Proyectos. "
-            "REGLAS DE FORMATO ESTRICTAS: Responde ÚNICAMENTE con JSON sintácticamente válido (RFC 8259), compacto, sin bloques markdown, "
-            "sin comentarios y SIN comillas dobles sin escapar dentro de los textos (usa comillas simples '...' si citas algo)."
+        # =====================================================================
+        # ETAPA 1: EXTRACCIÓN LITERAL Y EXHAUSTIVA DE EJES, ESTRATEGIAS Y TODOS LOS PROYECTOS
+        # =====================================================================
+        stage1_system = (
+            "Eres un Auditor Senior de Planeación Estratégica Institucional. Tu trabajo es realizar una lectura analítica EXHAUSTIVA "
+            "del Plan de Desarrollo aprobado y extraer TODOS sus Ejes Estratégicos, sus Estrategias/Líneas/Programas y la TOTALIDAD "
+            "de los Proyectos articulados (aunque sean 30, 50 o más proyectos). "
+            "PROHIBIDO sintetizar, fusionar, omitir o cambiar el texto oficial de los Ejes y Proyectos: debes conservar fielmente la redacción del documento. "
+            "Responde ÚNICAMENTE con JSON válido (RFC 8259), sin markdown y sin comillas dobles dentro de los valores de texto."
         )
+        stage1_user = f"""Realiza el inventario analítico COMPLETO y FIEL del siguiente Plan de Desarrollo:
+- Nombre referencial: {plan_name or source_filename}
+- Horizonte: {anio_inicio} - {anio_fin}
 
-        user_prompt = f"""Analiza el siguiente Plan de Desarrollo aprobado y extrae su estructura completa y fiel:
-- Nombre referencial del plan: {plan_name or source_filename}
-- Horizonte de vigencia: {anio_inicio} a {anio_fin} (años: {', '.join(years_list)})
-
-CONTENIDO DEL DOCUMENTO DEL PLAN DE DESARROLLO:
+TEXTO COMPLETO DEL PLAN DE DESARROLLO:
 {full_text}
 
-Devuelve ÚNICAMENTE un JSON válido y compacto con esta estructura EXACTA (NO incluyas el campo metas_anuales repetido por año, el sistema lo distribuirá automáticamente a partir de meta_numerica y fechas):
+Devuelve ÚNICAMENTE un JSON válido con esta estructura EXACTA:
 {{
   "plan_meta": {{
-    "nombre_plan": "Nombre oficial del Plan de Desarrollo detectado",
-    "acto_aprobacion": "Acuerdo o Resolución de aprobación si aparece",
+    "nombre_plan": "Nombre oficial exacto del Plan de Desarrollo",
+    "acto_aprobacion": "Acuerdo / Resolución / Acta de aprobación si aparece",
     "anio_inicio": {anio_inicio},
     "anio_fin": {anio_fin},
-    "resumen_ejecutivo": "Resumen ejecutivo breve (máx 2 líneas)"
+    "resumen_ejecutivo": "Resumen analítico de 2 líneas del Plan"
   }},
   "axes": [
     {{
-      "name": "Nombre del Eje Estratégico",
-      "description": "Propósito breve del eje",
+      "name": "TEXTO EXACTO DEL EJE ESTRATÉGICO TAL COMO APARECE EN EL DOCUMENTO (NO SINTETIZAR)",
+      "description": "Descripción fiel del eje según el documento",
       "strategies": [
         {{
-          "description": "Estrategia o Programa estratégico",
+          "description": "Nombre exacto de la Línea / Programa / Estrategia del eje",
           "weight_percentage": 50,
           "quadrant": "PDI",
-          "general_objectives": [
+          "projects": [
             {{
-              "description": "Objetivo General concreto",
-              "alignment_pdi": "PDI {anio_inicio}-{anio_fin}",
-              "specific_objectives": [
-                {{
-                  "description": "Objetivo Específico o Proyecto",
-                  "weight_percentage": 50,
-                  "indicator_type": "Porcentaje",
-                  "indicator_description": "Indicador de resultado",
-                  "activities": [
-                    {{
-                      "description": "Actividad o proyecto ejecutable concreto",
-                      "start_date": "{anio_inicio}-01-15",
-                      "end_date": "{anio_fin}-12-15",
-                      "goal": "Meta verificable del documento",
-                      "meta_numerica": 100,
-                      "unidad": "%",
-                      "financial_budget": 0,
-                      "responsible_suggested": "Dependencia o cargo sugerido",
-                      "is_strategic": true
-                    }}
-                  ]
-                }}
-              ]
+              "description": "TEXTO EXACTO DEL PROYECTO ARTICULADO (se convertirá en Objetivo General sin alterar su redacción)",
+              "alignment_pdi": "Referencia de código/programa en el PDI",
+              "goal": "Meta oficial establecida en el documento para este proyecto",
+              "indicator_description": "Indicador oficial del documento si existe",
+              "responsible_suggested": "Dependencia o cargo responsable mencionado en el documento",
+              "financial_budget": 0
             }}
           ]
         }}
@@ -1268,29 +1419,108 @@ Devuelve ÚNICAMENTE un JSON válido y compacto con esta estructura EXACTA (NO i
   ]
 }}
 
-REGLAS CRÍTICAS:
-1. Respeta fielmente TODOS los ejes, estrategias, objetivos, metas y fechas reales del documento.
-2. Sé conciso en las descripciones (1 oración clara por elemento) para que el JSON complete el 100% del plan sin truncarse.
-3. Todas las fechas deben ir en formato YYYY-MM-DD dentro de {anio_inicio}-{anio_fin}.
-4. Nunca uses comillas dobles (") dentro de ningún texto; usa comillas simples (') si es necesario."""
+REGLAS INQUEBRANTABLES DE ETAPA 1:
+1. Extrae TODOS los ejes estratégicos con su redacción EXACTA (ej. si el plan tiene 4 ejes, conserva los 4 nombres exactos).
+2. Extrae TODOS los proyectos articulados del documento dentro de cada eje/estrategia (si hay 50+ proyectos, DEBEN aparecer los 50+ proyectos; NO agrupes ni omitas proyectos).
+3. Nunca uses comillas dobles (") dentro de ningún valor de texto (usa comillas simples ')."""
 
-        raw = call_ai(
-            [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
+        raw_s1 = call_ai(
+            [{"role": "system", "content": stage1_system}, {"role": "user", "content": stage1_user}],
             max_tokens=32768,
-            temperature=0.2,
+            temperature=0.15,
             inst_id=inst_id
         )
-        parsed = _safe_parse_pdi_json(raw)
-
-        axes = _hydrate_pdi_annual_goals(parsed.get('axes') or [], anio_inicio, anio_fin)
-        if not axes:
+        parsed_s1 = _safe_parse_pdi_json(raw_s1)
+        raw_axes = parsed_s1.get('axes') or []
+        if not raw_axes:
             return jsonify({'status': 'error', 'message': 'La IA no pudo identificar ejes estratégicos en el documento.'}), 422
+
+        # =====================================================================
+        # ETAPA 2: DESPLIEGUE ANALÍTICO EN PARALELO POR LOTES (MÁX 3 OE x MÁX 3 ACTIVIDADES SECUENCIALES)
+        # =====================================================================
+        pid_counter = 0
+        batch_jobs = []  # (axis_name, list_of_project_dicts)
+        BATCH_SIZE = 10
+
+        for ax in raw_axes:
+            ax_projects = []
+            for st in (ax.get('strategies') or []):
+                projs = st.get('projects') or st.get('general_objectives') or []
+                st['_projects_norm'] = projs
+                for p in projs:
+                    if isinstance(p, dict):
+                        p['_pid'] = f"p_{pid_counter}"
+                        pid_counter += 1
+                        ax_projects.append(p)
+            for i in range(0, len(ax_projects), BATCH_SIZE):
+                batch_jobs.append((ax.get('name', 'Eje Estratégico'), ax_projects[i:i + BATCH_SIZE]))
+
+        all_deployments = {}
+        if batch_jobs:
+            max_workers = min(6, len(batch_jobs))
+            with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                fut_map = {
+                    executor.submit(_deploy_projects_batch_ai, ax_n, b_projs, anio_inicio, anio_fin, inst_id): (ax_n, b_projs)
+                    for (ax_n, b_projs) in batch_jobs
+                }
+                for fut in as_completed(fut_map):
+                    try:
+                        res_map = fut.result()
+                        if isinstance(res_map, dict):
+                            all_deployments.update(res_map)
+                    except Exception as fe:
+                        print(f"[PDI Stage 2 Future Warning] {fe}")
+
+        # Ensamblar árbol final exacto respetando límites: máx 3 OE por proyecto, máx 3 actividades secuenciales por OE
+        final_axes = []
+        plan_label_default = (parsed_s1.get('plan_meta') or {}).get('nombre_plan') or plan_name or source_filename
+        for ax in raw_axes:
+            clean_strats = []
+            strats_raw = ax.get('strategies') or []
+            eq_st_w = round(100.0 / len(strats_raw), 1) if strats_raw else 100.0
+            for st in strats_raw:
+                clean_gos = []
+                for p in (st.get('_projects_norm') or []):
+                    if not isinstance(p, dict):
+                        continue
+                    pid = p.get('_pid')
+                    sos = all_deployments.get(pid) or _build_fallback_deployment_for_project(p, anio_inicio, anio_fin)
+                    sos = sos[:3]
+                    # Normalizar pesos de OE para que sumen 100
+                    if sos and sum(float(x.get('weight_percentage') or 0) for x in sos) <= 0:
+                        w_each = round(100.0 / len(sos), 1)
+                        for x in sos:
+                            x['weight_percentage'] = w_each
+                    for x in sos:
+                        x['activities'] = (x.get('activities') or [])[:3]
+                    clean_gos.append({
+                        "description": (p.get('description') or 'Proyecto Estratégico').strip(),
+                        "alignment_pdi": (p.get('alignment_pdi') or plan_label_default).strip(),
+                        "specific_objectives": sos
+                    })
+                if clean_gos:
+                    clean_strats.append({
+                        "description": (st.get('description') or 'Línea Estratégica').strip(),
+                        "weight_percentage": float(st.get('weight_percentage') or eq_st_w),
+                        "quadrant": (st.get('quadrant') or 'PDI').strip()[:20],
+                        "general_objectives": clean_gos
+                    })
+            if clean_strats:
+                final_axes.append({
+                    "name": (ax.get('name') or 'Eje Estratégico').strip(),
+                    "description": (ax.get('description') or '').strip(),
+                    "strategies": clean_strats
+                })
+
+        final_axes = _hydrate_pdi_annual_goals(final_axes, anio_inicio, anio_fin)
+        if not final_axes:
+            return jsonify({'status': 'error', 'message': 'No se pudieron ensamblar ejes y proyectos del Plan de Desarrollo.'}), 422
 
         return jsonify({
             'status': 'success',
             'source_filename': source_filename,
-            'plan_meta': parsed.get('plan_meta') or {'nombre_plan': plan_name or source_filename, 'anio_inicio': anio_inicio, 'anio_fin': anio_fin},
-            'axes': axes
+            'plan_meta': parsed_s1.get('plan_meta') or {'nombre_plan': plan_name or source_filename, 'anio_inicio': anio_inicio, 'anio_fin': anio_fin},
+            'axes': final_axes
         })
     except Exception as e:
         print(f"[Planning Import PDI Analyze Error] {e}")
@@ -1301,7 +1531,7 @@ REGLAS CRÍTICAS:
 @planning_bp.route('/api/planning/import_pdi/commit', methods=['POST'])
 @require_permission('planificacion')
 def commit_pdi_plan():
-    """Persiste la estructura completa del Plan de Desarrollo analizado en las tablas de Planificación y su control anual."""
+    """Persiste por lotes (batch insert) toda la estructura del Plan de Desarrollo en Supabase y su control anual."""
     try:
         data = request.json or {}
         inst_id = get_active_inst_id(data.get('inst_id'))
@@ -1319,134 +1549,142 @@ def commit_pdi_plan():
         plan_start_yr = safe_int(plan_meta.get('anio_inicio'), datetime.now().year)
         plan_end_yr = safe_int(plan_meta.get('anio_fin'), plan_start_yr + 3)
 
+        def _batch_insert(table_name, rows, chunk_size=80):
+            inserted = []
+            for i in range(0, len(rows), chunk_size):
+                chunk = rows[i:i + chunk_size]
+                res = db_execute(
+                    lambda tn=table_name, ch=chunk: supabase.table(tn).insert(ch).execute(),
+                    retries=3, label=f"pdi_batch_{table_name}_{i}"
+                )
+                inserted.extend(res.data or [])
+            return inserted
+
+        # 1. Resolver o crear Ejes
+        existing_axes = db_execute(
+            lambda: supabase.table('planning_axes').select('id, name').eq('inst_id', inst_id).execute(),
+            retries=2, label="pdi_existing_axes"
+        ).data or []
+        axis_id_by_name = {a['name'].strip().lower(): a['id'] for a in existing_axes if a.get('name')}
+
+        axes_to_create = []
         for ax in axes:
-            ax_name = (ax.get('name') or 'Eje Estratégico').strip()
-            ax_desc = (ax.get('description') or '').strip()
+            nm = (ax.get('name') or 'Eje Estratégico').strip()
+            if nm.lower() not in axis_id_by_name:
+                axes_to_create.append({'inst_id': inst_id, 'name': nm, 'description': (ax.get('description') or '').strip()})
+        if axes_to_create:
+            created_ax = _batch_insert('planning_axes', axes_to_create)
+            counts['axes'] = len(created_ax)
+            for row in created_ax:
+                axis_id_by_name[row['name'].strip().lower()] = row['id']
 
-            existing_ax = db_execute(
-                lambda n=ax_name: supabase.table('planning_axes').select('id').eq('inst_id', inst_id).eq('name', n).limit(1).execute(),
-                retries=2, label="pdi_check_axis"
-            ).data
-            if existing_ax:
-                axis_id = existing_ax[0]['id']
-            else:
-                ins_ax = db_execute(
-                    lambda n=ax_name, d=ax_desc: supabase.table('planning_axes').insert({
-                        'inst_id': inst_id,
-                        'name': n,
-                        'description': d
-                    }).execute(),
-                    retries=3, label="pdi_insert_axis"
-                ).data
-                axis_id = ins_ax[0]['id']
-                counts['axes'] += 1
-
+        # 2. Preparar e insertar Estrategias en lote
+        strat_rows = []
+        strat_refs = []
+        for ax in axes:
+            ax_id = axis_id_by_name.get((ax.get('name') or 'Eje Estratégico').strip().lower())
+            if not ax_id:
+                continue
             for st in (ax.get('strategies') or []):
-                st_desc = (st.get('description') or 'Estrategia').strip()
-                st_weight = float(st.get('weight_percentage') or 0)
-                st_quad = (st.get('quadrant') or 'PDI').strip()[:20]
-                ins_st = db_execute(
-                    lambda aid=axis_id, desc=st_desc, w=st_weight, q=st_quad: supabase.table('planning_strategies').insert({
-                        'inst_id': inst_id,
-                        'program_id': program_id,
-                        'axis_id': aid,
-                        'description': desc,
-                        'weight_percentage': w,
-                        'quadrant': q
-                    }).execute(),
-                    retries=3, label="pdi_insert_strat"
-                ).data
-                strat_id = ins_st[0]['id']
-                counts['strategies'] += 1
+                strat_rows.append({
+                    'inst_id': inst_id,
+                    'program_id': program_id,
+                    'axis_id': ax_id,
+                    'description': (st.get('description') or 'Estrategia').strip(),
+                    'weight_percentage': float(st.get('weight_percentage') or 0),
+                    'quadrant': (st.get('quadrant') or 'PDI').strip()[:20]
+                })
+                strat_refs.append(st)
+        inserted_strats = _batch_insert('planning_strategies', strat_rows) if strat_rows else []
+        counts['strategies'] = len(inserted_strats)
 
-                for go in (st.get('general_objectives') or []):
-                    go_desc = (go.get('description') or 'Objetivo General').strip()
-                    go_align = (go.get('alignment_pdi') or plan_label).strip()
-                    ins_go = db_execute(
-                        lambda sid=strat_id, desc=go_desc, al=go_align: supabase.table('planning_general_objectives').insert({
-                            'strategy_id': sid,
-                            'description': desc,
-                            'alignment_pdi': al
-                        }).execute(),
-                        retries=3, label="pdi_insert_go"
-                    ).data
-                    go_id = ins_go[0]['id']
-                    counts['gen_objs'] += 1
+        # 3. Preparar e insertar Objetivos Generales (Proyectos) en lote
+        go_rows = []
+        go_refs = []
+        for st_db, st_src in zip(inserted_strats, strat_refs):
+            sid = st_db['id']
+            for go in (st_src.get('general_objectives') or []):
+                go_rows.append({
+                    'strategy_id': sid,
+                    'description': (go.get('description') or 'Objetivo General').strip(),
+                    'alignment_pdi': (go.get('alignment_pdi') or plan_label).strip()
+                })
+                go_refs.append(go)
+        inserted_gos = _batch_insert('planning_general_objectives', go_rows) if go_rows else []
+        counts['gen_objs'] = len(inserted_gos)
 
-                    for so in (go.get('specific_objectives') or []):
-                        so_desc = (so.get('description') or 'Objetivo Específico').strip()
-                        so_weight = float(so.get('weight_percentage') or 0)
-                        so_itype = (so.get('indicator_type') or 'Porcentaje').strip()
-                        so_idesc = (so.get('indicator_description') or '').strip()
-                        ins_so = db_execute(
-                            lambda gid=go_id, desc=so_desc, w=so_weight, it=so_itype, idesc=so_idesc: supabase.table('planning_specific_objectives').insert({
-                                'general_objective_id': gid,
-                                'description': desc,
-                                'weight_percentage': w,
-                                'indicator_type': it,
-                                'indicator_description': idesc
-                            }).execute(),
-                            retries=3, label="pdi_insert_so"
-                        ).data
-                        so_id = ins_so[0]['id']
-                        counts['spec_objs'] += 1
+        # 4. Preparar e insertar Objetivos Específicos (máx 3 por OG) en lote
+        so_rows = []
+        so_refs = []
+        for go_db, go_src in zip(inserted_gos, go_refs):
+            gid = go_db['id']
+            for so in (go_src.get('specific_objectives') or [])[:3]:
+                so_rows.append({
+                    'general_objective_id': gid,
+                    'description': (so.get('description') or 'Objetivo Específico').strip(),
+                    'weight_percentage': float(so.get('weight_percentage') or 0),
+                    'indicator_type': (so.get('indicator_type') or 'Porcentaje').strip(),
+                    'indicator_description': (so.get('indicator_description') or '').strip()
+                })
+                so_refs.append(so)
+        inserted_sos = _batch_insert('planning_specific_objectives', so_rows) if so_rows else []
+        counts['spec_objs'] = len(inserted_sos)
 
-                        for act in (so.get('activities') or []):
-                            act_desc = (act.get('description') or 'Actividad').strip()
-                            s_date = act.get('start_date') or f"{plan_start_yr}-01-15"
-                            e_date = act.get('end_date') or f"{plan_end_yr}-12-15"
-                            act_goal = (act.get('goal') or '').strip()
-                            act_resp = (act.get('responsible') or act.get('responsible_suggested') or '').strip()
-                            try:
-                                act_budget = float(act.get('financial_budget') or 0)
-                            except (TypeError, ValueError):
-                                act_budget = 0.0
+        # 5. Preparar e insertar Actividades (máx 3 secuenciales por OE) en lote
+        act_rows = []
+        act_refs = []
+        for so_db, so_src in zip(inserted_sos, so_refs):
+            so_id = so_db['id']
+            for act in (so_src.get('activities') or [])[:3]:
+                try:
+                    act_budget = float(act.get('financial_budget') or 0)
+                except (TypeError, ValueError):
+                    act_budget = 0.0
+                act_rows.append({
+                    'specific_objective_id': so_id,
+                    'description': (act.get('description') or 'Actividad').strip(),
+                    'start_date': act.get('start_date') or f"{plan_start_yr}-01-15",
+                    'end_date': act.get('end_date') or f"{plan_end_yr}-12-15",
+                    'goal': (act.get('goal') or '').strip(),
+                    'responsible': (act.get('responsible') or '').strip(),
+                    'financial_budget': act_budget,
+                    'status': 'Pendiente'
+                })
+                act_refs.append(act)
+        inserted_acts = _batch_insert('planning_activities', act_rows) if act_rows else []
+        counts['activities'] = len(inserted_acts)
 
-                            ins_act = db_execute(
-                                lambda sid=so_id, desc=act_desc, sd=s_date, ed=e_date, gl=act_goal, rp=act_resp, bg=act_budget: supabase.table('planning_activities').insert({
-                                    'specific_objective_id': sid,
-                                    'description': desc,
-                                    'start_date': sd,
-                                    'end_date': ed,
-                                    'goal': gl,
-                                    'responsible': rp,
-                                    'financial_budget': bg,
-                                    'status': 'Pendiente'
-                                }).execute(),
-                                retries=3, label="pdi_insert_act"
-                            ).data
-                            act_id = ins_act[0]['id']
-                            counts['activities'] += 1
-
-                            # Guardar configuración de seguimiento y control anual para actividades estratégicas
-                            metas_anuales = act.get('metas_anuales') if isinstance(act.get('metas_anuales'), dict) else {}
-                            is_strat = bool(act.get('is_strategic', True))
-                            if is_strat or metas_anuales:
-                                try:
-                                    meta_num = float(act.get('meta_numerica') or 100)
-                                except (TypeError, ValueError):
-                                    meta_num = 100.0
-                                if not metas_anuales:
-                                    yrs = list(range(plan_start_yr, max(plan_start_yr, plan_end_yr) + 1))
-                                    per_yr = round(meta_num / len(yrs), 2) if yrs else meta_num
-                                    metas_anuales = {str(y): {'meta': per_yr, 'logrado': 0, 'observaciones': ''} for y in yrs}
-                                annual_map[f"act_{act_id}"] = _recompute_annual_entry({
-                                    'activity_id': act_id,
-                                    'plan_name': plan_label,
-                                    'is_strategic': is_strat,
-                                    'meta_total': meta_num,
-                                    'unidad': act.get('unidad') or '%',
-                                    'anio_inicio': plan_start_yr,
-                                    'anio_fin': plan_end_yr,
-                                    'metas_anuales': metas_anuales,
-                                    'updated_at': datetime.now().isoformat()
-                                })
+        # 6. Registrar seguimiento anual de metas en 1 sola escritura
+        for act_db, act_src in zip(inserted_acts, act_refs):
+            act_id = act_db['id']
+            metas_anuales = act_src.get('metas_anuales') if isinstance(act_src.get('metas_anuales'), dict) else {}
+            is_strat = bool(act_src.get('is_strategic', True))
+            if is_strat or metas_anuales:
+                try:
+                    meta_num = float(act_src.get('meta_numerica') or 100)
+                except (TypeError, ValueError):
+                    meta_num = 100.0
+                if not metas_anuales:
+                    yrs = list(range(plan_start_yr, max(plan_start_yr, plan_end_yr) + 1))
+                    per_yr = round(meta_num / len(yrs), 2) if yrs else meta_num
+                    metas_anuales = {str(y): {'meta': per_yr, 'logrado': 0, 'observaciones': ''} for y in yrs}
+                annual_map[f"act_{act_id}"] = _recompute_annual_entry({
+                    'activity_id': act_id,
+                    'plan_name': plan_label,
+                    'is_strategic': is_strat,
+                    'meta_total': meta_num,
+                    'unidad': act_src.get('unidad') or '%',
+                    'anio_inicio': plan_start_yr,
+                    'anio_fin': plan_end_yr,
+                    'metas_anuales': metas_anuales,
+                    'updated_at': datetime.now().isoformat()
+                })
 
         _save_annual_track_map(inst_id, annual_map)
         return jsonify({
             'status': 'success',
             'counts': counts,
-            'message': f"Plan de Desarrollo integrado: {counts['axes']} ejes, {counts['strategies']} estrategias, {counts['gen_objs']} obj. generales, {counts['spec_objs']} obj. específicos y {counts['activities']} actividades."
+            'message': f"Plan de Desarrollo integrado: {counts['axes']} ejes, {counts['strategies']} estrategias, {counts['gen_objs']} proyectos (obj. generales), {counts['spec_objs']} obj. específicos y {counts['activities']} actividades."
         })
     except Exception as e:
         print(f"[Planning Import PDI Commit Error] {e}")
