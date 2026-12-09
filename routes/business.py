@@ -20,12 +20,23 @@ def get_matrix(matrix_type):
         inst_id = request.args.get('inst_id')
         if not inst_id:
             return jsonify({'error': 'inst_id is required'}), 400
-            
+
+        base_key = matrix_type.upper()
+        scoped_key = f"{base_key}_{inst_id}"
+
+        # 1. Buscar primero clave particionada por institución (evita colisión UNIQUE en table_id)
         res = db_execute(
-            lambda: supabase.table('statistics').select('data_json').eq('inst_id', inst_id).eq('table_id', matrix_type.upper()).order('id', desc=True).limit(1).execute(),
+            lambda: supabase.table('statistics').select('data_json').eq('table_id', scoped_key).order('id', desc=True).limit(1).execute(),
             retries=3,
-            label=f"get_matrix_{matrix_type.upper()}"
+            label=f"get_matrix_{scoped_key}"
         )
+        # 2. Fallback a clave legacy filtrada por inst_id
+        if not res.data:
+            res = db_execute(
+                lambda: supabase.table('statistics').select('data_json').eq('inst_id', inst_id).eq('table_id', base_key).order('id', desc=True).limit(1).execute(),
+                retries=3,
+                label=f"get_matrix_{base_key}"
+            )
         if res.data:
             val = res.data[0]['data_json']
             if isinstance(val, str):
@@ -45,40 +56,58 @@ def save_matrix(matrix_type):
     try:
         payload = request.json
         inst_id = payload.get('inst_id')
-        data = payload.get('data')
+        data = payload.get('data') or {}
         results = payload.get('results', {})
         
         # Combinar results dentro de data si existen para que statistics los guarde todo
         if results:
             data['analysis_results'] = results
 
-        # Upsert logic to avoid unique constraint errors
-        res = db_execute(
-            lambda: supabase.table('statistics').select("id").eq("table_id", matrix_type.upper()).eq("inst_id", inst_id).order("id", desc=True).limit(1).execute(),
+        base_key = matrix_type.upper()
+        scoped_key = f"{base_key}_{inst_id}" if inst_id else base_key
+
+        # 1. Buscar si ya existe fila legacy para ESTA misma institución o fila scoped
+        res_scoped = db_execute(
+            lambda: supabase.table('statistics').select("id").eq("table_id", scoped_key).order("id", desc=True).limit(1).execute(),
             retries=3,
-            label=f"check_matrix_{matrix_type.upper()}"
+            label=f"check_matrix_{scoped_key}"
         )
-        
-        if res.data:
-            db_id = res.data[0]['id']
+        if res_scoped.data:
+            db_id = res_scoped.data[0]['id']
+            db_execute(
+                lambda: supabase.table('statistics').update({'data_json': data, 'inst_id': inst_id}).eq("id", db_id).execute(),
+                retries=3,
+                label=f"update_matrix_{scoped_key}"
+            )
+            return jsonify({'status': 'success', 'message': 'Matrix updated in statistics'})
+
+        res_legacy = db_execute(
+            lambda: supabase.table('statistics').select("id").eq("table_id", base_key).eq("inst_id", inst_id).order("id", desc=True).limit(1).execute(),
+            retries=3,
+            label=f"check_matrix_legacy_{base_key}"
+        )
+        if res_legacy.data:
+            db_id = res_legacy.data[0]['id']
             db_execute(
                 lambda: supabase.table('statistics').update({'data_json': data}).eq("id", db_id).execute(),
                 retries=3,
-                label=f"update_matrix_{matrix_type.upper()}"
+                label=f"update_matrix_legacy_{base_key}"
             )
-        else:
-            db_execute(
-                lambda: supabase.table('statistics').insert({
-                    'inst_id': inst_id,
-                    'table_id': matrix_type.upper(),
-                    'program_id': None,
-                    'data_json': data
-                }).execute(),
-                retries=3,
-                label=f"insert_matrix_{matrix_type.upper()}"
-            )
+            return jsonify({'status': 'success', 'message': 'Matrix updated in statistics'})
 
-        return jsonify({'status': 'success', 'message': 'Matrix updated/inserted in statistics'})
+        # 2. Insertar con clave única por institución (scoped_key) para evitar error 23505 statistics_table_id_key
+        db_execute(
+            lambda: supabase.table('statistics').insert({
+                'inst_id': inst_id,
+                'table_id': scoped_key,
+                'program_id': None,
+                'data_json': data
+            }).execute(),
+            retries=3,
+            label=f"insert_matrix_{scoped_key}"
+        )
+
+        return jsonify({'status': 'success', 'message': 'Matrix inserted in statistics'})
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
@@ -573,18 +602,20 @@ def bsc_sync_skel():
         except Exception as e:
             print(f"[BSC Sync] institution warning: {e}")
 
-        # 1. Consultar todas las matrices B2B en 1 sola petición a statistics
+        # 1. Consultar todas las matrices B2B en 1 sola petición a statistics (soporta clave legacy y clave por inst_id)
         matrix_keys = ['MEFI', 'MEFE', 'DOFA_INTERNAL', 'DOFA_EXTERNAL', 'PORTER', 'RIESGOS', 'STAKEHOLDERS', 'COMUNICACION', 'ISO9001']
+        all_lookup_keys = matrix_keys + [f"{k}_{inst_id}" for k in matrix_keys]
         matrices = {}
         try:
             sres = db_execute(
-                lambda: supabase.table('statistics').select('id, table_id, data_json').eq('inst_id', inst_id).in_('table_id', matrix_keys).order('id', desc=True).execute(),
+                lambda: supabase.table('statistics').select('id, table_id, data_json').eq('inst_id', inst_id).in_('table_id', all_lookup_keys).order('id', desc=True).execute(),
                 retries=2, label="bsc_sync_matrices"
             )
             for row in (sres.data or []):
                 tid = str(row.get('table_id') or '').upper()
-                if tid and tid not in matrices:
-                    matrices[tid] = _parse_json_safe(row.get('data_json'))
+                base_tid = tid[:-len(f"_{inst_id}")] if tid.endswith(f"_{inst_id}") else tid
+                if base_tid and base_tid not in matrices:
+                    matrices[base_tid] = _parse_json_safe(row.get('data_json'))
         except Exception as e:
             print(f"[BSC Sync] matrices warning: {e}")
 
