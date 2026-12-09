@@ -176,11 +176,7 @@ def migrate_dofa():
 @require_permission('planificacion')
 def get_planning_tree():
     try:
-        inst_id = request.args.get('inst_id')
-        try:
-            inst_id = int(inst_id)
-        except (ValueError, TypeError):
-            inst_id = 1
+        inst_id = get_active_inst_id(request.args.get('inst_id'))
             
         program_id = request.args.get('program_id')
         try:
@@ -471,29 +467,37 @@ def suggest_planning_node():
 @planning_bp.route('/api/planning/users', methods=['GET'])
 @require_permission('planificacion')
 def get_planning_users():
-    """Returns list of users in the institution for assignment dropdowns.
-    Only returns users with roles allowed as activity responsibles:
-    admin, inst_admin, lider, operativo.
-    Excludes: estudiante, profesor, auditor, consultor.
-    """
-    # Roles autorizados para ser responsables de actividades
-    ALLOWED_ROLES = {'admin', 'inst_admin', 'lider', 'operativo'}
+    """Retorna el listado de usuarios con rol y permisos habilitados en Planificación para la institución activa."""
+    from utils.auth import get_permissions_for_inst
     try:
-        inst_id = request.args.get('inst_id')
-        try:
-            inst_id = int(inst_id)
-        except (ValueError, TypeError):
-            inst_id = 1
-        if not inst_id:
-            return jsonify({'status': 'error', 'message': 'inst_id required'})
-        res = supabase.table('users').select('id, name, email, role').eq('inst_id', inst_id).execute()
-        users = res.data or []
-        # Filtrar solo roles permitidos como responsables
-        users = [u for u in users if u.get('role') in ALLOWED_ROLES]
-        # Ordenar por prioridad de rol
-        role_order = {'admin': 0, 'inst_admin': 1, 'lider': 2, 'operativo': 3}
-        users.sort(key=lambda u: role_order.get(u.get('role', ''), 99))
-        return jsonify({'status': 'success', 'users': users})
+        raw_inst = request.args.get('inst_id')
+        inst_id = get_active_inst_id(raw_inst)
+
+        # Roles permitidos según la matriz de permisos de la institución (+ roles operativos/directivos base)
+        perm_roles = set(get_permissions_for_inst(inst_id).get('planificacion') or [])
+        allowed_roles = (perm_roles | {'admin', 'inst_admin', 'lider', 'operativo'}) - {'estudiante'}
+
+        res = db_execute(
+            lambda: supabase.table('users').select('id, name, email, role, inst_id').execute(),
+            retries=2,
+            label=f"planning_users_{inst_id}"
+        )
+        all_users = res.data or []
+        users = [
+            u for u in all_users
+            if (u.get('role') or '').lower() in allowed_roles
+            and (
+                u.get('inst_id') == inst_id
+                or (u.get('inst_id') is None and (u.get('role') or '').lower() in ('admin', 'super_admin'))
+            )
+        ]
+        # Fallback: si la institución consultada era un id temporal (ej. user.id del superadmin), incluir usuarios con permisos
+        if not users and all_users:
+            users = [u for u in all_users if (u.get('role') or '').lower() in allowed_roles]
+
+        role_order = {'admin': 0, 'inst_admin': 1, 'lider': 2, 'operativo': 3, 'consultor': 4, 'auditor': 5}
+        users.sort(key=lambda u: (role_order.get((u.get('role') or '').lower(), 99), (u.get('name') or u.get('email') or '').lower()))
+        return jsonify({'status': 'success', 'users': users, 'inst_id': inst_id})
     except Exception as e:
         print(f"Error in get_planning_users: {e}")
         return jsonify({'status': 'error', 'message': str(e)})
@@ -1173,7 +1177,7 @@ def _hydrate_pdi_annual_goals(axes, anio_inicio, anio_fin):
 def analyze_pdi_document():
     """Analiza con IA un Plan de Desarrollo (PDF, Excel, Word o texto) y lo convierte a la estructura oficial del módulo."""
     try:
-        inst_id = resolve_inst_id(request.form.get('inst_id'))
+        inst_id = get_active_inst_id(request.form.get('inst_id'))
         plan_name = (request.form.get('plan_name') or '').strip()
         anio_inicio = safe_int(request.form.get('anio_inicio'), datetime.now().year)
         anio_fin = safe_int(request.form.get('anio_fin'), anio_inicio + 3)
@@ -1300,7 +1304,7 @@ def commit_pdi_plan():
     """Persiste la estructura completa del Plan de Desarrollo analizado en las tablas de Planificación y su control anual."""
     try:
         data = request.json or {}
-        inst_id = resolve_inst_id(data.get('inst_id'))
+        inst_id = get_active_inst_id(data.get('inst_id'))
         inherit_institutional = bool(data.get('inherit_institutional', True))
         program_id = 0 if inherit_institutional else safe_int(data.get('program_id'), 0)
         plan_meta = data.get('plan_meta') or {}
@@ -1472,7 +1476,7 @@ def save_planning_annual_tracking():
     """Guarda la evaluación anual de metas de una actividad estratégica y actualiza automáticamente su estado y completitud."""
     try:
         data = request.json or {}
-        inst_id = resolve_inst_id(data.get('inst_id'))
+        inst_id = get_active_inst_id(data.get('inst_id'))
         act_id = safe_int(data.get('activity_id'), 0)
         if not act_id:
             return jsonify({'status': 'error', 'message': 'activity_id requerido'}), 400
