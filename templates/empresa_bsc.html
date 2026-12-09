@@ -1,0 +1,1229 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Balanced Scorecard (BSC) - SKEL SIAC</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <script src="{{ url_for('static', filename='app.js') }}"></script>
+    <style>
+        .bsc-hero {
+            background: linear-gradient(135deg, #1e1b4b 0%, #312e81 55%, #0f766e 100%);
+            border-radius: 16px;
+            padding: 24px 28px;
+            color: #fff;
+            margin-bottom: 22px;
+            box-shadow: 0 12px 24px -6px rgba(30, 27, 75, 0.28);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 18px;
+        }
+        .bsc-hero h1 { margin: 0 0 6px; font-size: 1.55rem; color: #fff; }
+        .bsc-hero p { margin: 0; font-size: 0.9rem; color: #cbd5e1; max-width: 680px; }
+
+        .completeness-card {
+            background: #fff;
+            border: 1px solid #e2e8f0;
+            border-radius: 14px;
+            padding: 16px 22px;
+            margin-bottom: 20px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 16px;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.03);
+        }
+        .completeness-bar-wrap { flex: 1; min-width: 260px; }
+        .completeness-track {
+            width: 100%; height: 10px; background: #e2e8f0; border-radius: 999px; overflow: hidden; margin-top: 6px;
+        }
+        .completeness-fill {
+            height: 100%; border-radius: 999px; transition: width 0.35s ease;
+            background: linear-gradient(90deg, #4f46e5, #0d9488);
+        }
+
+        .bsc-tabs {
+            display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 20px;
+            border-bottom: 2px solid #e2e8f0; padding-bottom: 10px;
+        }
+        .bsc-tab {
+            padding: 10px 18px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px;
+            font-weight: 700; font-size: 0.88rem; cursor: pointer; color: #475569; transition: all 0.2s;
+            display: inline-flex; align-items: center; gap: 8px;
+        }
+        .bsc-tab.active {
+            background: #312e81; color: #fff; border-color: #312e81;
+            box-shadow: 0 4px 12px rgba(49, 46, 129, 0.25);
+        }
+        .bsc-tab:hover:not(.active) { background: #e2e8f0; color: #0f172a; }
+        .bsc-pane { display: none; }
+        .bsc-pane.active { display: block; animation: fadeIn 0.25s ease; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
+        .card-box {
+            background: #fff; border: 1px solid #e2e8f0; border-radius: 14px;
+            padding: 22px; margin-bottom: 22px; box-shadow: 0 4px 10px rgba(0,0,0,0.03);
+        }
+        .card-box h3 {
+            margin: 0 0 14px; font-size: 1.08rem; color: #1e293b;
+            border-bottom: 2px solid #f1f5f9; padding-bottom: 10px;
+            display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+        }
+
+        .action-bar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+        .btn-bsc {
+            padding: 9px 16px; border-radius: 9px; border: none; font-weight: 700; font-size: 0.85rem;
+            cursor: pointer; display: inline-flex; align-items: center; gap: 7px; text-decoration: none;
+            transition: transform 0.15s ease, opacity 0.15s ease; color: #fff;
+        }
+        .btn-bsc:hover { transform: translateY(-1px); opacity: 0.95; }
+        .btn-primary { background: #4f46e5; }
+        .btn-success { background: #059669; }
+        .btn-teal { background: #0d9488; }
+        .btn-amber { background: #d97706; }
+        .btn-slate { background: #475569; }
+        .btn-ai { background: linear-gradient(135deg, #6366f1, #7c3aed); }
+
+        .skel-grid {
+            display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px;
+        }
+        .skel-source-card {
+            border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px; background: #f8fafc;
+            display: flex; flex-direction: column; justify-content: space-between; gap: 8px;
+        }
+        .skel-source-card.connected { background: #f0fdf4; border-color: #86efac; }
+        .badge-pill {
+            display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 700;
+        }
+        .badge-ok { background: #dcfce7; color: #166534; }
+        .badge-pending { background: #f1f5f9; color: #64748b; }
+        .badge-fin { background: #dbeafe; color: #1e40af; }
+        .badge-cli { background: #d1fae5; color: #065f46; }
+        .badge-pro { background: #fef3c7; color: #92400e; }
+        .badge-apr { background: #ede9fe; color: #5b21b6; }
+
+        .form-grid {
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px;
+        }
+        .form-group { display: flex; flex-direction: column; }
+        .form-group label { font-weight: 700; font-size: 0.8rem; color: #334155; margin-bottom: 5px; }
+        .form-group input, .form-group select, .form-group textarea {
+            padding: 9px 11px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 0.88rem;
+            font-family: inherit; background: #fff; color: #0f172a;
+        }
+        .form-group textarea { resize: vertical; min-height: 68px; }
+
+        .persp-summary-grid {
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 20px;
+        }
+        .persp-card {
+            background: #fff; border-radius: 14px; padding: 18px; border: 1px solid #e2e8f0;
+            border-top: 5px solid #4f46e5; box-shadow: 0 4px 10px rgba(0,0,0,0.03);
+        }
+        .persp-card.fin { border-top-color: #2563eb; }
+        .persp-card.cli { border-top-color: #10b981; }
+        .persp-card.pro { border-top-color: #f59e0b; }
+        .persp-card.apr { border-top-color: #7c3aed; }
+
+        .semaforo {
+            display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
+            border-radius: 999px; font-size: 0.76rem; font-weight: 800;
+        }
+        .sem-green { background: #dcfce7; color: #166534; }
+        .sem-yellow { background: #fef3c7; color: #92400e; }
+        .sem-red { background: #fee2e2; color: #991b1b; }
+
+        .bsc-table-wrap { overflow-x: auto; }
+        table.bsc-table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+        table.bsc-table th {
+            background: #1e293b; color: #fff; padding: 10px 10px; text-align: left; font-weight: 700; white-space: nowrap;
+        }
+        table.bsc-table td {
+            padding: 10px 10px; border-bottom: 1px solid #e2e8f0; vertical-align: top; color: #1e293b;
+        }
+        table.bsc-table tr:hover td { background: #f8fafc; }
+
+        .strategy-map-layer {
+            border-radius: 14px; padding: 18px 20px; margin-bottom: 12px; border: 2px solid transparent;
+        }
+        .layer-fin { background: #eff6ff; border-color: #bfdbfe; }
+        .layer-cli { background: #ecfdf5; border-color: #a7f3d0; }
+        .layer-pro { background: #fffbeb; border-color: #fde68a; }
+        .layer-apr { background: #f5f3ff; border-color: #ddd6fe; }
+        .layer-nodes { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; }
+        .map-node {
+            background: #fff; border-radius: 10px; padding: 12px 14px; min-width: 220px; flex: 1;
+            border: 1px solid #cbd5e1; box-shadow: 0 2px 6px rgba(0,0,0,0.04);
+        }
+        .map-arrow { text-align: center; font-size: 1.25rem; color: #64748b; margin: -4px 0 8px; font-weight: 800; }
+
+        .ai-report-box {
+            background: #fff; border: 1px solid #cbd5e1; border-radius: 14px; padding: 28px;
+            line-height: 1.65; color: #1e293b;
+        }
+        .ai-report-box h1 { color: #1e3a8a; font-size: 1.3rem; border-bottom: 2px solid #e2e8f0; padding-bottom: 6px; margin-top: 22px; }
+        .ai-report-box h2 { color: #312e81; font-size: 1.1rem; margin-top: 16px; }
+        .ai-report-box table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 0.85rem; }
+        .ai-report-box th { background: #1e3a8a; color: #fff; padding: 8px 10px; text-align: left; }
+        .ai-report-box td { border: 1px solid #e2e8f0; padding: 8px 10px; }
+
+        @media print {
+            .sidebar, .topbar, .bsc-tabs, .no-print, .action-bar { display: none !important; }
+            .main-content { margin-left: 0 !important; padding: 0 !important; width: 100% !important; }
+            .bsc-pane { display: block !important; page-break-after: always; }
+        }
+    </style>
+</head>
+<body>
+<div class="dashboard-container">
+    <aside class="sidebar">
+        <div class="sidebar-header" style="justify-content: center; padding: 18px 14px;">
+            <img src="{{ url_for('static', filename='logo_skel.png') }}" alt="SKEL Logo" style="max-height: 52px; object-fit: contain;">
+        </div>
+        <div class="sidebar-menu">
+            <div class="sidebar-group active">
+                <div class="sidebar-group-title">Consultoría B2B</div>
+                <div class="sidebar-submenu">
+                    <div class="sidebar-submenu-inner">
+                        <a href="/empresa_dashboard.html" class="sidebar-item">📊 Hub Estratégico</a>
+                        <a href="/empresa_bsc.html" class="sidebar-item active">🎯 Balanced Scorecard (BSC)</a>
+                        <a href="/empresa_iso.html" class="sidebar-item">🏆 SGC ISO 9001:2015</a>
+                        <a href="/empresa_informe_gerencial.html" class="sidebar-item">📑 Informe Gerencial Integral</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div style="padding: 15px;">
+            <a href="javascript:void(0)" onclick="logout()" class="sidebar-item" style="color: #ef4444;"><i class="fas fa-sign-out-alt"></i> Cerrar Sesión</a>
+        </div>
+    </aside>
+
+    <main class="main-content">
+        <header class="topbar">
+            <div style="display: flex; align-items: center; gap: 15px;">
+                <img id="inst_logo_img" src="" alt="" style="height: 40px; display: none;">
+                <h2 id="inst_name_display" style="font-size: 1.25rem; margin: 0; color: #1e3a8a;">Cargando...</h2>
+            </div>
+            <div id="userInfo" style="font-weight: 500;"></div>
+        </header>
+
+        <div class="content-area">
+            <!-- Hero Header -->
+            <div class="bsc-hero">
+                <div>
+                    <h1>🎯 Balanced Scorecard (Cuadro de Mando Integral - BSC)</h1>
+                    <p>Metodología Kaplan &amp; Norton articulada automáticamente con los módulos de SKEL (Autoevaluación, Planificación, DOFA/MEFI/MEFE, Porter, Riesgos, Stakeholders, ISO 9001 y HC 360) + variables estratégicas complementarias.</p>
+                </div>
+                <div class="action-bar no-print">
+                    <button class="btn-bsc btn-success" onclick="saveBSC(true)"><i class="fas fa-save"></i> Guardar BSC</button>
+                    <button class="btn-bsc btn-teal" onclick="exportBSCExcel()"><i class="fas fa-file-excel"></i> Excel</button>
+                    <button class="btn-bsc btn-amber" onclick="window.print()"><i class="fas fa-print"></i> Imprimir / PDF</button>
+                    <a href="/empresa_dashboard.html" class="btn-bsc btn-slate"><i class="fas fa-arrow-left"></i> Hub B2B</a>
+                </div>
+            </div>
+
+            <!-- Barra de Completitud Analítica (0% - 100%) -->
+            <div class="completeness-card">
+                <div class="completeness-bar-wrap">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <strong style="color:#0f172a; font-size:0.95rem;">
+                            <i class="fas fa-gauge-high" style="color:#4f46e5;"></i> Nivel de Completitud para Análisis Óptimo (100%)
+                        </strong>
+                        <strong id="completenessPctLabel" style="color:#4f46e5; font-size:1.05rem;">0%</strong>
+                    </div>
+                    <div class="completeness-track">
+                        <div id="completenessFill" class="completeness-fill" style="width:0%;"></div>
+                    </div>
+                    <div id="completenessHint" style="font-size:0.78rem; color:#64748b; margin-top:6px;">
+                        Sincronizando datos desde SKEL...
+                    </div>
+                </div>
+                <div class="no-print" style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button class="btn-bsc btn-primary" onclick="syncWithSkel(true)"><i class="fas fa-rotate"></i> Sincronizar SKEL</button>
+                    <button class="btn-bsc btn-ai" onclick="suggestKpisWithAI()"><i class="fas fa-wand-magic-sparkles"></i> Sugerir KPIs con IA</button>
+                </div>
+            </div>
+
+            <!-- Pestañas -->
+            <div class="bsc-tabs no-print">
+                <button class="bsc-tab active" onclick="switchBscTab('context', this)"><i class="fas fa-link"></i> 1. Articulación SKEL &amp; Datos Complementarios</button>
+                <button class="bsc-tab" onclick="switchBscTab('scorecard', this)"><i class="fas fa-bullseye"></i> 2. Tablero BSC &amp; Semáforo de KPIs</button>
+                <button class="bsc-tab" onclick="switchBscTab('map', this)"><i class="fas fa-diagram-project"></i> 3. Mapa Estratégico Causa–Efecto</button>
+                <button class="bsc-tab" onclick="switchBscTab('ai', this)"><i class="fas fa-robot"></i> 4. Análisis Estratégico 360° (IA)</button>
+            </div>
+
+            <!-- ==================== PESTAÑA 1: ARTICULACIÓN SKEL + DATOS COMPLEMENTARIOS ==================== -->
+            <div id="pane-context" class="bsc-pane active">
+                <!-- Articulación SKEL -->
+                <div class="card-box">
+                    <h3>
+                        <span><i class="fas fa-plug" style="color:#0d9488;"></i> Fuentes Articuladas Automáticamente desde SKEL</span>
+                        <button class="btn-bsc btn-teal no-print" onclick="importAutoKpisFromSkel()" style="font-size:0.78rem; padding:7px 12px;">
+                            <i class="fas fa-file-import"></i> Importar KPIs Reales desde SKEL (<span id="autoKpiCount">0</span>)
+                        </button>
+                    </h3>
+                    <div id="skelSourcesGrid" class="skel-grid">
+                        <div class="skel-source-card">Consultando ecosistema SKEL...</div>
+                    </div>
+                </div>
+
+                <!-- Identidad y Contexto Estratégico -->
+                <div class="card-box">
+                    <h3><span><i class="fas fa-compass" style="color:#4f46e5;"></i> Identidad Estratégica (Requerida para el Análisis al 100%)</span></h3>
+                    <div class="form-grid">
+                        <div class="form-group">
+                            <label>Sector / Industria *</label>
+                            <input type="text" id="p_sector" placeholder="Ej. Educación Superior, Manufactura, Salud, Servicios TI..." oninput="updateCompleteness()">
+                        </div>
+                        <div class="form-group">
+                            <label>Horizonte Estratégico *</label>
+                            <input type="text" id="p_horizonte" placeholder="Ej. 2026 - 2028" oninput="updateCompleteness()">
+                        </div>
+                        <div class="form-group">
+                            <label>Fecha de Corte / Evaluación</label>
+                            <input type="date" id="p_fecha" oninput="updateCompleteness()">
+                        </div>
+                        <div class="form-group">
+                            <label>Modelo de Negocio / Tipo de Organización</label>
+                            <select id="p_modelo" onchange="updateCompleteness()">
+                                <option value="Privada con ánimo de lucro">Privada con ánimo de lucro (B2B / B2C)</option>
+                                <option value="Institución Educativa / Pública">Institución Educativa / Entidad Pública</option>
+                                <option value="Sin ánimo de lucro / ONG">Sin ánimo de lucro / Fundación</option>
+                                <option value="Mixta / Servicios Especializados">Mixta / Servicios Especializados</option>
+                            </select>
+                        </div>
+                        <div class="form-group" style="grid-column: span 2;">
+                            <label>Misión Organizacional *</label>
+                            <textarea id="p_mision" placeholder="Propósito fundamental de la organización..." oninput="updateCompleteness()"></textarea>
+                        </div>
+                        <div class="form-group" style="grid-column: span 2;">
+                            <label>Visión Estratégica *</label>
+                            <textarea id="p_vision" placeholder="Dónde quiere estar la organización al finalizar el horizonte estratégico..." oninput="updateCompleteness()"></textarea>
+                        </div>
+                        <div class="form-group" style="grid-column: span 2;">
+                            <label>Propuesta de Valor Diferencial *</label>
+                            <textarea id="p_propuesta_valor" placeholder="¿Por qué nos eligen nuestros clientes/estudiantes frente a la competencia?" oninput="updateCompleteness()"></textarea>
+                        </div>
+                        <div class="form-group" style="grid-column: span 2;">
+                            <label>Retos Prioritarios de la Alta Dirección</label>
+                            <textarea id="p_retos" placeholder="Ej. Crecer 20% en ventas, reducir deserción/rotación, certificar ISO 9001, transformar procesos digitales..." oninput="updateCompleteness()"></textarea>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Línea Base Complementaria por Perspectiva -->
+                <div class="card-box">
+                    <h3><span><i class="fas fa-sliders" style="color:#d97706;"></i> Información Complementaria por Perspectiva (Datos que SKEL no captura directamente)</span></h3>
+                    <p style="font-size:0.84rem; color:#64748b; margin-top:-6px; margin-bottom:16px;">
+                        Completa las cifras reales disponibles en tu área financiera, comercial, operativa y de talento humano. La IA cruzará estos valores con SKEL para emitir un diagnóstico 100% aterrizado.
+                    </p>
+
+                    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap:16px;">
+                        <!-- Financiera -->
+                        <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:12px; padding:16px;">
+                            <h4 style="margin:0 0 12px; color:#1e40af;">💰 Perspectiva Financiera</h4>
+                            <div class="form-grid" style="grid-template-columns: 1fr 1fr;">
+                                <div class="form-group"><label>Ingresos Anuales ($ / Millones)</label><input type="text" id="b_fin_ingresos" placeholder="Ej. $4,500M COP" oninput="updateCompleteness()"></div>
+                                <div class="form-group"><label>Margen EBITDA / Neto (%)</label><input type="number" step="0.1" id="b_fin_margen" placeholder="Ej. 18.5" oninput="updateCompleteness()"></div>
+                                <div class="form-group"><label>Crecimiento Ingresos Anual (%)</label><input type="number" step="0.1" id="b_fin_crecimiento" placeholder="Ej. 12" oninput="updateCompleteness()"></div>
+                                <div class="form-group"><label>Ejecución Presupuestal (%)</label><input type="number" step="0.1" id="b_fin_ejecucion" placeholder="Ej. 92" oninput="updateCompleteness()"></div>
+                                <div class="form-group"><label>ROI / Rentabilidad (%)</label><input type="number" step="0.1" id="b_fin_roi" placeholder="Ej. 15" oninput="updateCompleteness()"></div>
+                                <div class="form-group"><label>Meta Reducción de Costos (%)</label><input type="number" step="0.1" id="b_fin_costos" placeholder="Ej. 8" oninput="updateCompleteness()"></div>
+                            </div>
+                        </div>
+
+                        <!-- Clientes -->
+                        <div style="background:#ecfdf5; border:1px solid #a7f3d0; border-radius:12px; padding:16px;">
+                            <h4 style="margin:0 0 12px; color:#065f46;">🤝 Perspectiva de Clientes y Mercado</h4>
+                            <div class="form-grid" style="grid-template-columns: 1fr 1fr;">
+                                <div class="form-group"><label>Satisfacción / CSAT (%)</label><input type="number" step="0.1" id="b_cli_csat" placeholder="Ej. 86" oninput="updateCompleteness()"></div>
+                                <div class="form-group"><label>NPS (Net Promoter Score)</label><input type="number" step="1" id="b_cli_nps" placeholder="Ej. 52" oninput="updateCompleteness()"></div>
+                                <div class="form-group"><label>Tasa de Retención / Permanencia (%)</label><input type="number" step="0.1" id="b_cli_retencion" placeholder="Ej. 88" oninput="updateCompleteness()"></div>
+                                <div class="form-group"><label>Participación de Mercado (%)</label><input type="number" step="0.1" id="b_cli_share" placeholder="Ej. 14" oninput="updateCompleteness()"></div>
+                                <div class="form-group"><label>PQRS Resueltas a Tiempo (%)</label><input type="number" step="0.1" id="b_cli_pqrs" placeholder="Ej. 94" oninput="updateCompleteness()"></div>
+                                <div class="form-group"><label>Nuevos Clientes / Matrículas Meta (%)</label><input type="number" step="0.1" id="b_cli_nuevos" placeholder="Ej. 15" oninput="updateCompleteness()"></div>
+                            </div>
+                        </div>
+
+                        <!-- Procesos -->
+                        <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:12px; padding:16px;">
+                            <h4 style="margin:0 0 12px; color:#92400e;">⚙️ Perspectiva de Procesos Internos</h4>
+                            <div class="form-grid" style="grid-template-columns: 1fr 1fr;">
+                                <div class="form-group"><label>Entregas a Tiempo / OTIF (%)</label><input type="number" step="0.1" id="b_pro_otif" placeholder="Ej. 91" oninput="updateCompleteness()"></div>
+                                <div class="form-group"><label>Tasa de Reprocesos / Defectos (%)</label><input type="number" step="0.1" id="b_pro_reprocesos" placeholder="Ej. 3.5" oninput="updateCompleteness()"></div>
+                                <div class="form-group"><label>Tiempo de Ciclo Principal (días)</label><input type="number" step="0.1" id="b_pro_ciclo" placeholder="Ej. 5" oninput="updateCompleteness()"></div>
+                                <div class="form-group"><label>Procesos Digitalizados (%)</label><input type="number" step="0.1" id="b_pro_digital" placeholder="Ej. 70" oninput="updateCompleteness()"></div>
+                            </div>
+                        </div>
+
+                        <!-- Aprendizaje -->
+                        <div style="background:#f5f3ff; border:1px solid #ddd6fe; border-radius:12px; padding:16px;">
+                            <h4 style="margin:0 0 12px; color:#5b21b6;">🚀 Perspectiva de Aprendizaje y Crecimiento</h4>
+                            <div class="form-grid" style="grid-template-columns: 1fr 1fr;">
+                                <div class="form-group"><label>Clima Organizacional (%)</label><input type="number" step="0.1" id="b_apr_clima" placeholder="Ej. 82" oninput="updateCompleteness()"></div>
+                                <div class="form-group"><label>Rotación Anual Personal (%)</label><input type="number" step="0.1" id="b_apr_rotacion" placeholder="Ej. 9" oninput="updateCompleteness()"></div>
+                                <div class="form-group"><label>Horas Capacitación / Persona</label><input type="number" step="1" id="b_apr_horas" placeholder="Ej. 32" oninput="updateCompleteness()"></div>
+                                <div class="form-group"><label>Inversión I+D / Tecnología (% Ing.)</label><input type="number" step="0.1" id="b_apr_innovacion" placeholder="Ej. 4.5" oninput="updateCompleteness()"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ==================== PESTAÑA 2: TABLERO BSC & SEMÁFORO DE KPIS ==================== -->
+            <div id="pane-scorecard" class="bsc-pane">
+                <!-- Tarjetas de Resumen por Perspectiva -->
+                <div class="persp-summary-grid" id="perspSummaryCards"></div>
+
+                <!-- Gráfica de Desempeño + Resumen Global -->
+                <div class="card-box">
+                    <h3>
+                        <span><i class="fas fa-chart-bar" style="color:#4f46e5;"></i> Desempeño Estratégico por Perspectiva vs. Meta (100%)</span>
+                        <span id="globalHealthBadge" class="semaforo sem-yellow">Salud Global: 0%</span>
+                    </h3>
+                    <div style="max-height: 290px;">
+                        <canvas id="bscChart"></canvas>
+                    </div>
+                </div>
+
+                <!-- Formulario CRUD de KPIs -->
+                <div class="card-box no-print">
+                    <h3>
+                        <span id="kpiFormTitle"><i class="fas fa-plus-circle" style="color:#059669;"></i> Agregar Objetivo Estratégico e Indicador (KPI)</span>
+                        <button class="btn-bsc btn-ai" onclick="suggestKpisWithAI()" style="font-size:0.78rem; padding:7px 12px;">
+                            <i class="fas fa-wand-magic-sparkles"></i> Autogenerar 12 KPIs con IA
+                        </button>
+                    </h3>
+                    <input type="hidden" id="kpi_edit_index" value="-1">
+                    <div class="form-grid">
+                        <div class="form-group">
+                            <label>Perspectiva *</label>
+                            <select id="k_perspective">
+                                <option value="financiera">💰 Financiera</option>
+                                <option value="clientes">🤝 Clientes y Mercado</option>
+                                <option value="procesos">⚙️ Procesos Internos</option>
+                                <option value="aprendizaje">🚀 Aprendizaje y Crecimiento</option>
+                            </select>
+                        </div>
+                        <div class="form-group" style="grid-column: span 2;">
+                            <label>Objetivo Estratégico *</label>
+                            <input type="text" id="k_objective" placeholder="Ej. Incrementar la rentabilidad operativa sostenible">
+                        </div>
+                        <div class="form-group" style="grid-column: span 2;">
+                            <label>Nombre del Indicador (KPI) *</label>
+                            <input type="text" id="k_kpi" placeholder="Ej. Margen EBITDA (%)">
+                        </div>
+                        <div class="form-group">
+                            <label>Fórmula de Cálculo</label>
+                            <input type="text" id="k_formula" placeholder="Ej. (EBITDA / Ingresos) x 100">
+                        </div>
+                        <div class="form-group">
+                            <label>Línea Base</label>
+                            <input type="number" step="any" id="k_baseline" value="0">
+                        </div>
+                        <div class="form-group">
+                            <label>Valor Actual *</label>
+                            <input type="number" step="any" id="k_current" value="0">
+                        </div>
+                        <div class="form-group">
+                            <label>Meta *</label>
+                            <input type="number" step="any" id="k_target" value="100">
+                        </div>
+                        <div class="form-group">
+                            <label>Unidad</label>
+                            <input type="text" id="k_unit" value="%" placeholder="%, $, #, días">
+                        </div>
+                        <div class="form-group">
+                            <label>Polaridad</label>
+                            <select id="k_polarity">
+                                <option value="higher">Mayor es mejor (↑)</option>
+                                <option value="lower">Menor es mejor (↓)</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label>Peso (%)</label>
+                            <input type="number" step="1" min="1" max="100" id="k_weight" value="10">
+                        </div>
+                        <div class="form-group">
+                            <label>Frecuencia</label>
+                            <select id="k_frequency">
+                                <option value="Mensual">Mensual</option>
+                                <option value="Trimestral" selected>Trimestral</option>
+                                <option value="Semestral">Semestral</option>
+                                <option value="Anual">Anual</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label>Responsable</label>
+                            <input type="text" id="k_owner" placeholder="Ej. Gerencia Financiera">
+                        </div>
+                        <div class="form-group">
+                            <label>Fuente de Datos</label>
+                            <input type="text" id="k_source" value="Manual / ERP" placeholder="SKEL / ERP / CRM">
+                        </div>
+                        <div class="form-group" style="grid-column: span 2;">
+                            <label>Iniciativa / Proyecto Estratégico Asociado</label>
+                            <input type="text" id="k_initiative" placeholder="Ej. Programa de eficiencia operativa y control presupuestal">
+                        </div>
+                    </div>
+                    <div style="margin-top:14px; display:flex; gap:10px;">
+                        <button class="btn-bsc btn-primary" onclick="saveKpiItem()"><i class="fas fa-check"></i> Guardar Indicador</button>
+                        <button class="btn-bsc btn-slate" onclick="resetKpiForm()"><i class="fas fa-eraser"></i> Limpiar</button>
+                    </div>
+                </div>
+
+                <!-- Tabla Matriz BSC -->
+                <div class="card-box">
+                    <h3>
+                        <span><i class="fas fa-table" style="color:#1e3a8a;"></i> Matriz Completa del Balanced Scorecard (<span id="totalKpisCount">0</span> KPIs)</span>
+                        <select id="filterPerspective" onchange="renderKpiTable()" class="no-print" style="padding:6px 10px; border-radius:8px; border:1px solid #cbd5e1; font-size:0.84rem;">
+                            <option value="all">Todas las perspectivas</option>
+                            <option value="financiera">💰 Financiera</option>
+                            <option value="clientes">🤝 Clientes y Mercado</option>
+                            <option value="procesos">⚙️ Procesos Internos</option>
+                            <option value="aprendizaje">🚀 Aprendizaje y Crecimiento</option>
+                        </select>
+                    </h3>
+                    <div class="bsc-table-wrap">
+                        <table class="bsc-table">
+                            <thead>
+                                <tr>
+                                    <th>Perspectiva</th>
+                                    <th>Objetivo Estratégico &amp; KPI</th>
+                                    <th>Base / Actual / Meta</th>
+                                    <th>Cumpl. &amp; Semáforo</th>
+                                    <th>Peso</th>
+                                    <th>Responsable &amp; Fuente</th>
+                                    <th>Iniciativa Estratégica</th>
+                                    <th class="no-print">Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody id="bscKpiTableBody">
+                                <tr><td colspan="8" style="text-align:center; padding:24px; color:#64748b;">Aún no hay indicadores registrados. Usa "Importar desde SKEL" o "Autogenerar con IA".</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ==================== PESTAÑA 3: MAPA ESTRATÉGICO CAUSA-EFECTO ==================== -->
+            <div id="pane-map" class="bsc-pane">
+                <div class="card-box">
+                    <h3><span><i class="fas fa-diagram-project" style="color:#4f46e5;"></i> Mapa Estratégico Causa–Efecto (Kaplan &amp; Norton)</span></h3>
+                    <div id="mapVisionBanner" style="background:linear-gradient(135deg,#1e3a8a,#312e81); color:#fff; padding:16px 20px; border-radius:12px; text-align:center; margin-bottom:16px;">
+                        <div style="font-size:0.75rem; text-transform:uppercase; letter-spacing:0.08em; color:#a5b4fc; font-weight:700;">Visión Estratégica</div>
+                        <div id="mapVisionText" style="font-size:1rem; font-weight:700; margin-top:4px;">Define tu Visión en la Pestaña 1 para anclar el Mapa Estratégico</div>
+                    </div>
+                    <div id="strategyMapContainer"></div>
+                </div>
+            </div>
+
+            <!-- ==================== PESTAÑA 4: ANÁLISIS ESTRATÉGICO 360° (IA) ==================== -->
+            <div id="pane-ai" class="bsc-pane">
+                <div class="card-box">
+                    <h3>
+                        <span><i class="fas fa-brain" style="color:#7c3aed;"></i> Dictamen Ejecutivo y Análisis Estratégico 360° con IA</span>
+                        <button class="btn-bsc btn-ai no-print" onclick="runBscAiAnalysis()"><i class="fas fa-bolt"></i> Generar Análisis Integral con IA</button>
+                    </h3>
+                    <p style="font-size:0.86rem; color:#64748b; margin-top:-6px; margin-bottom:16px;">
+                        Cruza automáticamente las 4 perspectivas del Balanced Scorecard, las cifras complementarias y todos los módulos articulados de SKEL (ISO 9001, DOFA/MEFI/MEFE, Porter, Riesgos, Planificación, Autoevaluación y SKEL HC 360).
+                    </p>
+                    <div id="bscAiOutput" class="ai-report-box">
+                        <p style="color:#64748b; text-align:center; padding:25px 10px;">
+                            Haz clic en <strong>"Generar Análisis Integral con IA"</strong> para obtener el diagnóstico ejecutivo, auditoría causa-efecto y plan de choque 30-60-90 días.
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+</div>
+
+<script src="{{ url_for('static', filename='data.js') }}"></script>
+<script>
+    const PERSP_META = {
+        financiera: { name: 'Financiera', icon: '💰', badge: 'badge-fin', card: 'fin', layer: 'layer-fin', color: '#2563eb' },
+        clientes: { name: 'Clientes y Mercado', icon: '🤝', badge: 'badge-cli', card: 'cli', layer: 'layer-cli', color: '#10b981' },
+        procesos: { name: 'Procesos Internos', icon: '⚙️', badge: 'badge-pro', card: 'pro', layer: 'layer-pro', color: '#f59e0b' },
+        aprendizaje: { name: 'Aprendizaje y Crecimiento', icon: '🚀', badge: 'badge-apr', card: 'apr', layer: 'layer-apr', color: '#7c3aed' }
+    };
+
+    let bscState = {
+        profile: {},
+        baselines: {},
+        kpis: [],
+        ai_analysis: ''
+    };
+    let skelSyncData = null;
+    let bscChartInstance = null;
+
+    function logout() {
+        localStorage.removeItem('siac_user');
+        window.top.location.href = 'login.html';
+    }
+
+    function switchBscTab(tabKey, btnEl) {
+        document.querySelectorAll('.bsc-tab').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.bsc-pane').forEach(p => p.classList.remove('active'));
+        if (btnEl) btnEl.classList.add('active');
+        const pane = document.getElementById('pane-' + tabKey);
+        if (pane) pane.classList.add('active');
+        if (tabKey === 'scorecard') renderScorecardViews();
+        if (tabKey === 'map') renderStrategyMap();
+    }
+
+    function computeKpiCompliance(k) {
+        const cur = parseFloat(k.current);
+        const tgt = parseFloat(k.target);
+        if (isNaN(cur) || isNaN(tgt) || tgt === 0) return 0;
+        let pct = 0;
+        if (k.polarity === 'lower') {
+            pct = cur <= 0 ? 100 : (tgt / cur) * 100;
+        } else {
+            pct = (cur / tgt) * 100;
+        }
+        return Math.max(0, Math.min(120, Math.round(pct * 10) / 10));
+    }
+
+    function getSemaforoInfo(pct) {
+        if (pct >= 90) return { cls: 'sem-green', label: 'Óptimo', dot: '🟢' };
+        if (pct >= 70) return { cls: 'sem-yellow', label: 'Alerta', dot: '🟡' };
+        return { cls: 'sem-red', label: 'Crítico', dot: '🔴' };
+    }
+
+    function computeScorecardStats() {
+        const byPersp = {};
+        Object.keys(PERSP_META).forEach(p => {
+            const list = (bscState.kpis || []).filter(k => k.perspective === p);
+            let wSum = 0, weightedVal = 0;
+            list.forEach(k => {
+                const w = Math.max(1, parseFloat(k.weight) || 1);
+                wSum += w;
+                weightedVal += computeKpiCompliance(k) * w;
+            });
+            const avg = wSum > 0 ? Math.round((weightedVal / wSum) * 10) / 10 : 0;
+            byPersp[p] = {
+                count: list.length,
+                avg_pct: avg,
+                green: list.filter(k => computeKpiCompliance(k) >= 90).length,
+                yellow: list.filter(k => { const c = computeKpiCompliance(k); return c >= 70 && c < 90; }).length,
+                red: list.filter(k => computeKpiCompliance(k) < 70).length
+            };
+        });
+        const activePersps = Object.values(byPersp).filter(x => x.count > 0);
+        const globalAvg = activePersps.length
+            ? Math.round((activePersps.reduce((a, b) => a + b.avg_pct, 0) / activePersps.length) * 10) / 10
+            : 0;
+        return { global_pct: globalAvg, total_kpis: (bscState.kpis || []).length, perspectives: byPersp };
+    }
+
+    function collectFormState() {
+        bscState.profile = {
+            sector: document.getElementById('p_sector').value.trim(),
+            horizonte: document.getElementById('p_horizonte').value.trim(),
+            fecha: document.getElementById('p_fecha').value,
+            modelo: document.getElementById('p_modelo').value,
+            mision: document.getElementById('p_mision').value.trim(),
+            vision: document.getElementById('p_vision').value.trim(),
+            propuesta_valor: document.getElementById('p_propuesta_valor').value.trim(),
+            retos: document.getElementById('p_retos').value.trim()
+        };
+        bscState.baselines = {
+            financiera: {
+                ingresos: document.getElementById('b_fin_ingresos').value.trim(),
+                margen: document.getElementById('b_fin_margen').value,
+                crecimiento: document.getElementById('b_fin_crecimiento').value,
+                ejecucion: document.getElementById('b_fin_ejecucion').value,
+                roi: document.getElementById('b_fin_roi').value,
+                costos: document.getElementById('b_fin_costos').value
+            },
+            clientes: {
+                csat: document.getElementById('b_cli_csat').value,
+                nps: document.getElementById('b_cli_nps').value,
+                retencion: document.getElementById('b_cli_retencion').value,
+                share: document.getElementById('b_cli_share').value,
+                pqrs: document.getElementById('b_cli_pqrs').value,
+                nuevos: document.getElementById('b_cli_nuevos').value
+            },
+            procesos: {
+                otif: document.getElementById('b_pro_otif').value,
+                reprocesos: document.getElementById('b_pro_reprocesos').value,
+                ciclo: document.getElementById('b_pro_ciclo').value,
+                digital: document.getElementById('b_pro_digital').value
+            },
+            aprendizaje: {
+                clima: document.getElementById('b_apr_clima').value,
+                rotacion: document.getElementById('b_apr_rotacion').value,
+                horas: document.getElementById('b_apr_horas').value,
+                innovacion: document.getElementById('b_apr_innovacion').value
+            }
+        };
+    }
+
+    function applyFormState() {
+        const p = bscState.profile || {};
+        document.getElementById('p_sector').value = p.sector || '';
+        document.getElementById('p_horizonte').value = p.horizonte || '2026 - 2028';
+        document.getElementById('p_fecha').value = p.fecha || new Date().toISOString().slice(0, 10);
+        if (p.modelo) document.getElementById('p_modelo').value = p.modelo;
+        document.getElementById('p_mision').value = p.mision || '';
+        document.getElementById('p_vision').value = p.vision || '';
+        document.getElementById('p_propuesta_valor').value = p.propuesta_valor || '';
+        document.getElementById('p_retos').value = p.retos || '';
+
+        const b = bscState.baselines || {};
+        const bf = b.financiera || {}, bc = b.clientes || {}, bp = b.procesos || {}, ba = b.aprendizaje || {};
+        document.getElementById('b_fin_ingresos').value = bf.ingresos || '';
+        document.getElementById('b_fin_margen').value = bf.margen || '';
+        document.getElementById('b_fin_crecimiento').value = bf.crecimiento || '';
+        document.getElementById('b_fin_ejecucion').value = bf.ejecucion || '';
+        document.getElementById('b_fin_roi').value = bf.roi || '';
+        document.getElementById('b_fin_costos').value = bf.costos || '';
+
+        document.getElementById('b_cli_csat').value = bc.csat || '';
+        document.getElementById('b_cli_nps').value = bc.nps || '';
+        document.getElementById('b_cli_retencion').value = bc.retencion || '';
+        document.getElementById('b_cli_share').value = bc.share || '';
+        document.getElementById('b_cli_pqrs').value = bc.pqrs || '';
+        document.getElementById('b_cli_nuevos').value = bc.nuevos || '';
+
+        document.getElementById('b_pro_otif').value = bp.otif || '';
+        document.getElementById('b_pro_reprocesos').value = bp.reprocesos || '';
+        document.getElementById('b_pro_ciclo').value = bp.ciclo || '';
+        document.getElementById('b_pro_digital').value = bp.digital || '';
+
+        document.getElementById('b_apr_clima').value = ba.clima || '';
+        document.getElementById('b_apr_rotacion').value = ba.rotacion || '';
+        document.getElementById('b_apr_horas').value = ba.horas || '';
+        document.getElementById('b_apr_innovacion').value = ba.innovacion || '';
+
+        if (bscState.ai_analysis) {
+            document.getElementById('bscAiOutput').innerHTML = marked.parse(bscState.ai_analysis);
+        }
+    }
+
+    function updateCompleteness() {
+        collectFormState();
+        let score = 0;
+        const missing = [];
+
+        // 1. Identidad (25%)
+        const idFields = [bscState.profile.sector, bscState.profile.horizonte, bscState.profile.mision, bscState.profile.vision, bscState.profile.propuesta_valor];
+        const idFilled = idFields.filter(Boolean).length;
+        score += (idFilled / idFields.length) * 25;
+        if (idFilled < idFields.length) missing.push('Identidad estratégica (Misión, Visión, Sector, Propuesta de Valor)');
+
+        // 2. Línea base complementaria (25%)
+        const groups = ['financiera', 'clientes', 'procesos', 'aprendizaje'];
+        let grpCovered = 0;
+        groups.forEach(g => {
+            const vals = Object.values(bscState.baselines[g] || {}).filter(v => String(v || '').trim() !== '');
+            if (vals.length >= 2) grpCovered++;
+        });
+        score += (grpCovered / 4) * 25;
+        if (grpCovered < 4) missing.push(`Línea base complementaria (${grpCovered}/4 perspectivas con cifras)`);
+
+        // 3. KPIs en las 4 perspectivas (35%)
+        const stats = computeScorecardStats();
+        let kpiPerspCovered = 0;
+        groups.forEach(g => { if (stats.perspectives[g].count > 0) kpiPerspCovered++; });
+        score += (kpiPerspCovered / 4) * 35;
+        if (kpiPerspCovered < 4) missing.push(`KPIs definidos en las 4 perspectivas (${kpiPerspCovered}/4)`);
+
+        // 4. Articulación SKEL (15%)
+        if (skelSyncData) {
+            score += 15;
+        } else {
+            missing.push('Sincronización con SKEL');
+        }
+
+        const pct = Math.min(100, Math.round(score));
+        document.getElementById('completenessPctLabel').textContent = pct + '%';
+        document.getElementById('completenessFill').style.width = pct + '%';
+        document.getElementById('completenessHint').innerHTML = pct >= 95
+            ? '<span style="color:#059669; font-weight:700;">✅ Excelente: Tienes información óptima (100%) para ejecutar el Análisis Estratégico 360° con IA.</span>'
+            : `<strong>Para alcanzar el 100% de precisión completa:</strong> ${missing.join(' · ')}`;
+    }
+
+    async function syncWithSkel(notify = false) {
+        try {
+            const res = await authFetch(`/api/business/bsc/sync-skel?inst_id=${getInstId()}`);
+            const d = await res.json();
+            if (d.status === 'success') {
+                skelSyncData = d;
+                renderSkelSources(d);
+                updateCompleteness();
+                if (notify) {
+                    Swal.fire({
+                        icon: 'success',
+                        title: 'SKEL Articulado',
+                        text: `Se conectaron ${d.connected_count} de ${d.total_sources} fuentes de SKEL (${d.auto_kpis.length} KPIs automáticos disponibles).`,
+                        timer: 2200,
+                        showConfirmButton: false
+                    });
+                }
+            }
+        } catch (e) {
+            console.error('Error syncWithSkel:', e);
+            if (notify) Swal.fire('Error', 'No se pudo sincronizar con los módulos de SKEL.', 'error');
+        }
+    }
+
+    function renderSkelSources(d) {
+        const grid = document.getElementById('skelSourcesGrid');
+        document.getElementById('autoKpiCount').textContent = (d.auto_kpis || []).length;
+        const entries = Object.values(d.sources || {});
+        grid.innerHTML = entries.map(s => {
+            const pm = PERSP_META[s.perspective] || PERSP_META.procesos;
+            return `
+                <div class="skel-source-card ${s.connected ? 'connected' : ''}">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                        <strong style="font-size:0.88rem; color:#0f172a;">${s.label}</strong>
+                        <span class="badge-pill ${s.connected ? 'badge-ok' : 'badge-pending'}">${s.connected ? '✓ Articulado' : 'Sin datos'}</span>
+                    </div>
+                    <div style="font-size:0.8rem; color:#334155;">${s.summary}</div>
+                    <div><span class="badge-pill ${pm.badge}">${pm.icon} ${pm.name}</span></div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    function importAutoKpisFromSkel() {
+        if (!skelSyncData || !(skelSyncData.auto_kpis || []).length) {
+            Swal.fire('Sin KPIs automáticos', 'Primero sincroniza SKEL o diligencia datos en Autoevaluación, Planificación, Riesgos, ISO 9001 o HC 360.', 'info');
+            return;
+        }
+        let added = 0;
+        const existingNames = new Set((bscState.kpis || []).map(k => (k.kpi || '').toLowerCase()));
+        skelSyncData.auto_kpis.forEach(ak => {
+            if (!existingNames.has((ak.kpi || '').toLowerCase())) {
+                bscState.kpis.push({ ...ak });
+                added++;
+            }
+        });
+        renderScorecardViews();
+        updateCompleteness();
+        Swal.fire({
+            icon: 'success',
+            title: added > 0 ? `${added} KPI(s) importados de SKEL` : 'KPIs ya importados',
+            text: added > 0 ? 'Los indicadores reales de SKEL fueron integrados a tu Balanced Scorecard.' : 'Todos los indicadores automáticos de SKEL ya están en tu tablero.',
+            timer: 2200,
+            showConfirmButton: false
+        });
+    }
+
+    function saveKpiItem() {
+        const objective = document.getElementById('k_objective').value.trim();
+        const kpi = document.getElementById('k_kpi').value.trim();
+        if (!objective || !kpi) {
+            return Swal.fire('Campos requeridos', 'Ingresa al menos el Objetivo Estratégico y el Nombre del KPI.', 'warning');
+        }
+        const item = {
+            perspective: document.getElementById('k_perspective').value,
+            objective,
+            kpi,
+            formula: document.getElementById('k_formula').value.trim(),
+            baseline: parseFloat(document.getElementById('k_baseline').value) || 0,
+            current: parseFloat(document.getElementById('k_current').value) || 0,
+            target: parseFloat(document.getElementById('k_target').value) || 100,
+            unit: document.getElementById('k_unit').value.trim() || '%',
+            polarity: document.getElementById('k_polarity').value,
+            weight: parseFloat(document.getElementById('k_weight').value) || 10,
+            frequency: document.getElementById('k_frequency').value,
+            owner: document.getElementById('k_owner').value.trim() || 'Dirección',
+            source: document.getElementById('k_source').value.trim() || 'Manual',
+            initiative: document.getElementById('k_initiative').value.trim()
+        };
+        const idx = parseInt(document.getElementById('kpi_edit_index').value, 10);
+        if (idx >= 0 && idx < bscState.kpis.length) {
+            bscState.kpis[idx] = item;
+        } else {
+            bscState.kpis.push(item);
+        }
+        resetKpiForm();
+        renderScorecardViews();
+        updateCompleteness();
+    }
+
+    function editKpiItem(idx) {
+        const k = bscState.kpis[idx];
+        if (!k) return;
+        document.getElementById('kpi_edit_index').value = idx;
+        document.getElementById('kpiFormTitle').innerHTML = '<i class="fas fa-pen" style="color:#d97706;"></i> Editando Indicador Estratégico';
+        document.getElementById('k_perspective').value = k.perspective || 'financiera';
+        document.getElementById('k_objective').value = k.objective || '';
+        document.getElementById('k_kpi').value = k.kpi || '';
+        document.getElementById('k_formula').value = k.formula || '';
+        document.getElementById('k_baseline').value = k.baseline ?? 0;
+        document.getElementById('k_current').value = k.current ?? 0;
+        document.getElementById('k_target').value = k.target ?? 100;
+        document.getElementById('k_unit').value = k.unit || '%';
+        document.getElementById('k_polarity').value = k.polarity || 'higher';
+        document.getElementById('k_weight').value = k.weight ?? 10;
+        document.getElementById('k_frequency').value = k.frequency || 'Trimestral';
+        document.getElementById('k_owner').value = k.owner || '';
+        document.getElementById('k_source').value = k.source || 'Manual';
+        document.getElementById('k_initiative').value = k.initiative || '';
+        window.scrollTo({ top: 380, behavior: 'smooth' });
+    }
+
+    function deleteKpiItem(idx) {
+        Swal.fire({
+            title: '¿Eliminar indicador?',
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: 'Eliminar',
+            cancelButtonText: 'Cancelar'
+        }).then(r => {
+            if (r.isConfirmed) {
+                bscState.kpis.splice(idx, 1);
+                renderScorecardViews();
+                updateCompleteness();
+            }
+        });
+    }
+
+    function resetKpiForm() {
+        document.getElementById('kpi_edit_index').value = -1;
+        document.getElementById('kpiFormTitle').innerHTML = '<i class="fas fa-plus-circle" style="color:#059669;"></i> Agregar Objetivo Estratégico e Indicador (KPI)';
+        ['k_objective','k_kpi','k_formula','k_owner','k_initiative'].forEach(id => document.getElementById(id).value = '');
+        document.getElementById('k_baseline').value = 0;
+        document.getElementById('k_current').value = 0;
+        document.getElementById('k_target').value = 100;
+        document.getElementById('k_unit').value = '%';
+        document.getElementById('k_weight').value = 10;
+        document.getElementById('k_source').value = 'Manual / ERP';
+    }
+
+    function renderScorecardViews() {
+        const stats = computeScorecardStats();
+        const gSem = getSemaforoInfo(stats.global_pct);
+        const gBadge = document.getElementById('globalHealthBadge');
+        gBadge.className = `semaforo ${gSem.cls}`;
+        gBadge.textContent = `${gSem.dot} Salud Estratégica Global: ${stats.global_pct}% (${gSem.label})`;
+
+        const cardsDiv = document.getElementById('perspSummaryCards');
+        cardsDiv.innerHTML = Object.keys(PERSP_META).map(key => {
+            const pm = PERSP_META[key];
+            const st = stats.perspectives[key];
+            const sem = getSemaforoInfo(st.avg_pct);
+            return `
+                <div class="persp-card ${pm.card}">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                        <strong style="color:#0f172a; font-size:0.95rem;">${pm.icon} ${pm.name}</strong>
+                        <span class="semaforo ${sem.cls}">${sem.dot} ${st.avg_pct}%</span>
+                    </div>
+                    <div style="width:100%; height:8px; background:#e2e8f0; border-radius:999px; overflow:hidden; margin-bottom:10px;">
+                        <div style="width:${Math.min(100, st.avg_pct)}%; height:100%; background:${pm.color};"></div>
+                    </div>
+                    <div style="font-size:0.78rem; color:#475569; display:flex; justify-content:space-between;">
+                        <span><strong>${st.count}</strong> KPI(s)</span>
+                        <span>🟢 ${st.green} · 🟡 ${st.yellow} · 🔴 ${st.red}</span>
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        renderKpiTable();
+        renderBscChart(stats);
+    }
+
+    function renderKpiTable() {
+        const filter = document.getElementById('filterPerspective').value;
+        const tbody = document.getElementById('bscKpiTableBody');
+        document.getElementById('totalKpisCount').textContent = (bscState.kpis || []).length;
+        const rows = (bscState.kpis || []).map((k, idx) => ({ k, idx })).filter(x => filter === 'all' || x.k.perspective === filter);
+
+        if (!rows.length) {
+            tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:24px; color:#64748b;">No hay indicadores en esta vista. Agrega un KPI o usa "Autogenerar con IA".</td></tr>';
+            return;
+        }
+        tbody.innerHTML = rows.map(({ k, idx }) => {
+            const pm = PERSP_META[k.perspective] || PERSP_META.procesos;
+            const pct = computeKpiCompliance(k);
+            const sem = getSemaforoInfo(pct);
+            const polIcon = k.polarity === 'lower' ? '↓ Menor es mejor' : '↑ Mayor es mejor';
+            return `
+                <tr>
+                    <td><span class="badge-pill ${pm.badge}">${pm.icon} ${pm.name}</span></td>
+                    <td>
+                        <div style="font-weight:700; color:#0f172a;">${k.objective}</div>
+                        <div style="color:#4f46e5; font-weight:600; margin-top:2px;">KPI: ${k.kpi}</div>
+                        ${k.formula ? `<div style="font-size:0.75rem; color:#64748b;">Fórmula: ${k.formula}</div>` : ''}
+                    </td>
+                    <td style="white-space:nowrap;">
+                        <div>Base: <strong>${k.baseline} ${k.unit}</strong></div>
+                        <div>Actual: <strong style="color:#1e40af;">${k.current} ${k.unit}</strong></div>
+                        <div>Meta: <strong style="color:#059669;">${k.target} ${k.unit}</strong></div>
+                        <div style="font-size:0.72rem; color:#64748b;">${polIcon}</div>
+                    </td>
+                    <td>
+                        <span class="semaforo ${sem.cls}">${sem.dot} ${pct}%</span>
+                        <div style="font-size:0.72rem; color:#64748b; margin-top:4px;">${k.frequency || 'Trimestral'}</div>
+                    </td>
+                    <td><strong>${k.weight || 10}%</strong></td>
+                    <td>
+                        <div style="font-weight:600;">${k.owner || '-'}</div>
+                        <div style="font-size:0.74rem; color:#64748b;">${k.source || 'Manual'}</div>
+                    </td>
+                    <td style="font-size:0.8rem; color:#334155;">${k.initiative || '—'}</td>
+                    <td class="no-print" style="white-space:nowrap;">
+                        <button onclick="editKpiItem(${idx})" style="background:none; border:none; color:#2563eb; cursor:pointer; font-size:1rem; padding:4px;" title="Editar"><i class="fas fa-edit"></i></button>
+                        <button onclick="deleteKpiItem(${idx})" style="background:none; border:none; color:#ef4444; cursor:pointer; font-size:1rem; padding:4px;" title="Eliminar"><i class="fas fa-trash"></i></button>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    function renderBscChart(stats) {
+        const ctx = document.getElementById('bscChart');
+        if (!ctx) return;
+        const labels = Object.keys(PERSP_META).map(k => PERSP_META[k].name);
+        const values = Object.keys(PERSP_META).map(k => stats.perspectives[k].avg_pct);
+        const colors = Object.keys(PERSP_META).map(k => PERSP_META[k].color);
+        if (bscChartInstance) bscChartInstance.destroy();
+        bscChartInstance = new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels,
+                datasets: [
+                    { label: 'Cumplimiento Actual (%)', data: values, backgroundColor: colors, borderRadius: 8 },
+                    { label: 'Meta Óptima (100%)', data: [100, 100, 100, 100], backgroundColor: 'rgba(148,163,184,0.22)', borderRadius: 8 }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: { y: { beginAtZero: true, max: 120, ticks: { callback: v => v + '%' } } }
+            }
+        });
+    }
+
+    function renderStrategyMap() {
+        collectFormState();
+        document.getElementById('mapVisionText').textContent = bscState.profile.vision || 'Define tu Visión en la Pestaña 1 para anclar el Mapa Estratégico';
+        const order = ['financiera', 'clientes', 'procesos', 'aprendizaje'];
+        const container = document.getElementById('strategyMapContainer');
+        container.innerHTML = order.map((key, idx) => {
+            const pm = PERSP_META[key];
+            const items = (bscState.kpis || []).filter(k => k.perspective === key);
+            const nodesHtml = items.length
+                ? items.map(k => {
+                    const pct = computeKpiCompliance(k);
+                    const sem = getSemaforoInfo(pct);
+                    return `
+                        <div class="map-node">
+                            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:6px;">
+                                <span style="font-size:0.72rem; color:#64748b; font-weight:700;">${k.owner || 'Responsable'}</span>
+                                <span class="semaforo ${sem.cls}">${sem.dot} ${pct}%</span>
+                            </div>
+                            <div style="font-weight:700; font-size:0.88rem; color:#0f172a;">${k.objective}</div>
+                            <div style="font-size:0.78rem; color:#4f46e5; margin-top:4px;">${k.kpi}: <strong>${k.current} / ${k.target} ${k.unit}</strong></div>
+                        </div>
+                    `;
+                }).join('')
+                : '<div style="font-size:0.84rem; color:#64748b; font-style:italic;">Sin objetivos cargados en esta perspectiva.</div>';
+            const arrow = idx < order.length - 1 ? '<div class="map-arrow">▲ impulsa ▲</div>' : '';
+            return `
+                <div class="strategy-map-layer ${pm.layer}">
+                    <strong style="font-size:0.95rem; color:#0f172a;">${pm.icon} Perspectiva: ${pm.name}</strong>
+                    <div class="layer-nodes">${nodesHtml}</div>
+                </div>
+                ${arrow}
+            `;
+        }).join('');
+    }
+
+    async function suggestKpisWithAI() {
+        collectFormState();
+        Swal.fire({ title: 'Diseñando Balanced Scorecard con IA...', text: 'Articulando SKEL + tu perfil estratégico para proponer 12 KPIs óptimos.', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+        try {
+            const res = await authFetch('/api/business/bsc/ai-suggest-kpis', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    inst_id: getInstId(),
+                    profile: bscState.profile,
+                    baselines: bscState.baselines,
+                    skel_summary: skelSyncData ? skelSyncData.sources : {}
+                })
+            });
+            const d = await res.json();
+            Swal.close();
+            if (d.status === 'success' && Array.isArray(d.kpis) && d.kpis.length) {
+                const existing = new Set((bscState.kpis || []).map(k => (k.kpi || '').toLowerCase()));
+                let added = 0;
+                d.kpis.forEach(k => {
+                    if (!existing.has((k.kpi || '').toLowerCase())) {
+                        bscState.kpis.push(k);
+                        added++;
+                    }
+                });
+                renderScorecardViews();
+                updateCompleteness();
+                switchBscTab('scorecard', document.querySelectorAll('.bsc-tab')[1]);
+                Swal.fire('¡KPIs Generados!', `Se agregaron ${added} indicadores estratégicos alineados con tus datos y SKEL. Puedes editarlos y guardar.`, 'success');
+            } else {
+                Swal.fire('Aviso', d.message || 'No se pudieron generar KPIs.', 'warning');
+            }
+        } catch (e) {
+            Swal.close();
+            Swal.fire('Error', 'Fallo de conexión con el motor de IA.', 'error');
+        }
+    }
+
+    async function runBscAiAnalysis() {
+        collectFormState();
+        if (!(bscState.kpis || []).length) {
+            return Swal.fire('Faltan KPIs', 'Agrega o autogenera indicadores en la Pestaña 2 antes de ejecutar el análisis 360°.', 'info');
+        }
+        Swal.fire({ title: 'Ejecutando Análisis Estratégico 360°...', text: 'Evaluando las 4 perspectivas, el mapa causa-efecto y la articulación con SKEL.', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+        try {
+            const res = await authFetch('/api/business/bsc/ai-analyze', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    inst_id: getInstId(),
+                    bsc_data: bscState,
+                    skel_summary: skelSyncData ? skelSyncData.sources : {},
+                    scorecard_stats: computeScorecardStats()
+                })
+            });
+            const d = await res.json();
+            Swal.close();
+            if (d.status === 'success' && d.analysis) {
+                bscState.ai_analysis = d.analysis;
+                document.getElementById('bscAiOutput').innerHTML = marked.parse(d.analysis);
+                await saveBSC(false);
+                Swal.fire({ icon: 'success', title: 'Análisis Estratégico Completado', timer: 1800, showConfirmButton: false });
+            } else {
+                Swal.fire('Error', d.message || 'No se pudo completar el análisis IA.', 'error');
+            }
+        } catch (e) {
+            Swal.close();
+            Swal.fire('Error', 'Error de conexión al generar el análisis.', 'error');
+        }
+    }
+
+    async function saveBSC(notify = true) {
+        collectFormState();
+        try {
+            const res = await authFetch('/api/business/matrix/BSC', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    inst_id: getInstId(),
+                    data: bscState,
+                    results: computeScorecardStats()
+                })
+            });
+            const d = await res.json();
+            if (res.ok && d.status === 'success') {
+                if (notify) Swal.fire({ icon: 'success', title: 'Balanced Scorecard Guardado', text: 'Sincronizado en Supabase exitosamente.', timer: 1800, showConfirmButton: false });
+            } else if (notify) {
+                Swal.fire('Error', d.error || 'No se pudo guardar el Balanced Scorecard.', 'error');
+            }
+        } catch (e) {
+            console.error('Error saveBSC:', e);
+            if (notify) Swal.fire('Error', 'Fallo de red al guardar en Supabase.', 'error');
+        }
+    }
+
+    function exportBSCExcel() {
+        collectFormState();
+        const wb = XLSX.utils.book_new();
+        const stats = computeScorecardStats();
+
+        const resumenRows = [
+            ['BALANCED SCORECARD (CUADRO DE MANDO INTEGRAL) - SKEL 360'],
+            ['Organización', document.getElementById('inst_name_display').textContent],
+            ['Sector', bscState.profile.sector || ''],
+            ['Horizonte', bscState.profile.horizonte || ''],
+            ['Misión', bscState.profile.mision || ''],
+            ['Visión', bscState.profile.vision || ''],
+            ['Salud Estratégica Global (%)', stats.global_pct],
+            [],
+            ['Perspectiva', 'Total KPIs', 'Cumplimiento (%)', 'Óptimo (Verde)', 'Alerta (Amarillo)', 'Crítico (Rojo)'],
+            ...Object.keys(PERSP_META).map(k => [
+                PERSP_META[k].name, stats.perspectives[k].count, stats.perspectives[k].avg_pct,
+                stats.perspectives[k].green, stats.perspectives[k].yellow, stats.perspectives[k].red
+            ])
+        ];
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(resumenRows), 'Resumen Ejecutivo');
+
+        const kpiRows = [
+            ['Perspectiva', 'Objetivo Estratégico', 'KPI', 'Fórmula', 'Base', 'Actual', 'Meta', 'Unidad', 'Polaridad', 'Cumplimiento (%)', 'Semáforo', 'Peso (%)', 'Frecuencia', 'Responsable', 'Fuente', 'Iniciativa'],
+            ...(bscState.kpis || []).map(k => {
+                const pct = computeKpiCompliance(k);
+                return [
+                    (PERSP_META[k.perspective] || {}).name || k.perspective,
+                    k.objective, k.kpi, k.formula || '', k.baseline, k.current, k.target, k.unit,
+                    k.polarity === 'lower' ? 'Menor es mejor' : 'Mayor es mejor',
+                    pct, getSemaforoInfo(pct).label, k.weight, k.frequency, k.owner, k.source, k.initiative || ''
+                ];
+            })
+        ];
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(kpiRows), 'Matriz BSC KPIs');
+
+        if (skelSyncData && skelSyncData.sources) {
+            const skelRows = [
+                ['Módulo SKEL', 'Estado', 'Perspectiva BSC', 'Resumen Articulado'],
+                ...Object.values(skelSyncData.sources).map(s => [
+                    s.label, s.connected ? 'Articulado' : 'Sin datos', (PERSP_META[s.perspective] || {}).name || s.perspective, s.summary
+                ])
+            ];
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(skelRows), 'Articulación SKEL');
+        }
+
+        XLSX.writeFile(wb, `Balanced_Scorecard_${new Date().toISOString().slice(0,10)}.xlsx`);
+    }
+
+    async function initBscPage() {
+        const u = JSON.parse(localStorage.getItem('siac_user') || '{}');
+        if (u.email) document.getElementById('userInfo').textContent = u.email;
+
+        try {
+            const resp = await authFetch(`/api/institution?inst_id=${getInstId()}`);
+            if (resp.ok) {
+                const inst = await resp.json();
+                document.getElementById('inst_name_display').textContent = inst.name || 'Organización';
+                if (inst.logo_url) {
+                    const img = document.getElementById('inst_logo_img');
+                    img.src = inst.logo_url;
+                    img.style.display = 'block';
+                }
+            }
+        } catch (e) { console.error(e); }
+
+        try {
+            const savedRes = await authFetch(`/api/business/matrix/BSC?inst_id=${getInstId()}`);
+            const savedJson = await savedRes.json();
+            if (savedJson && savedJson.data && Object.keys(savedJson.data).length > 0) {
+                bscState = {
+                    profile: savedJson.data.profile || {},
+                    baselines: savedJson.data.baselines || {},
+                    kpis: Array.isArray(savedJson.data.kpis) ? savedJson.data.kpis : [],
+                    ai_analysis: savedJson.data.ai_analysis || ''
+                };
+            }
+        } catch (e) { console.error('Error cargando BSC guardado:', e); }
+
+        applyFormState();
+        renderScorecardViews();
+        await syncWithSkel(false);
+        updateCompleteness();
+    }
+
+    document.addEventListener('DOMContentLoaded', initBscPage);
+</script>
+</body>
+</html>

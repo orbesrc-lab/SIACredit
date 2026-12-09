@@ -110,6 +110,11 @@ def empresa_informe_gerencial():
 def empresa_iso():
     return render_template('empresa_iso.html')
 
+@frontend_bp.route('/empresa_bsc.html')
+@frontend_bp.route('/empresa_bsc')
+def empresa_bsc():
+    return render_template('empresa_bsc.html')
+
 @frontend_bp.route('/estadisticas.html')
 @frontend_bp.route('/estadisticas')
 def estadisticas():
