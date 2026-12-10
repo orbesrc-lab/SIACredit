@@ -4882,7 +4882,7 @@
         document.getElementById('editor-meta-author').innerHTML = `<i class="fa-solid fa-user-pen"></i> Últ. autor: <strong>${item.autor || 'Equipo'}</strong> (${item.cargo_dependencia || item.frente || ''})`;
 
         // Carga bajo demanda desde Supabase solo del documento seleccionado (evita bajar 4.7 MB al inicio)
-        if (item._external && (!item._loaded || forceReload)) {
+        if (item._external && (forceReload || !item._loaded || typeof item.contenido === 'undefined')) {
             const taEl = document.getElementById('editor-textarea');
             if (taEl) taEl.value = '⏳ Cargando contenido y bitácora del documento desde Supabase...';
             const prevBoxLoading = document.getElementById('editor-preview-container');
@@ -6615,7 +6615,7 @@
 
             if (d.status === 'success') {
                 await loadData();
-                if (selectedHistoryId) loadHistoryInEditor(selectedHistoryId);
+                if (selectedHistoryId) await loadHistoryInEditor(selectedHistoryId, true);
                 switchDocWorkspaceSubtab('audit');
                 Swal.fire({
                     icon: 'success',
@@ -7070,7 +7070,7 @@
         if (Array.isArray(proj.ai_history)) {
             copy.ai_history = proj.ai_history.map(item => {
                 if (!item || typeof item !== 'object') return item;
-                const { contenido, bitacora_versiones, aportes_equipo, auditorias_ia, ...meta } = item;
+                const { contenido, bitacora_versiones, aportes_equipo, auditorias_ia, _loaded, ...meta } = item;
                 meta.versiones_count = Array.isArray(bitacora_versiones) && bitacora_versiones.length ? bitacora_versiones.length : (item.versiones_count || 1);
                 meta.aportes_count = Array.isArray(aportes_equipo) ? aportes_equipo.length : (item.aportes_count || 0);
                 if (Array.isArray(auditorias_ia) && auditorias_ia.length > 0) {

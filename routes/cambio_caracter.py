@@ -243,7 +243,7 @@ def strip_doc_to_meta(doc_item):
     """Devuelve la versión liviana de metadatos de un documento para almacenar en CC_PROJ_{inst_id}."""
     if not isinstance(doc_item, dict):
         return {}
-    meta = {k: v for k, v in doc_item.items() if k not in CC_DOC_HEAVY_KEYS}
+    meta = {k: v for k, v in doc_item.items() if k not in CC_DOC_HEAVY_KEYS and k != "_loaded"}
     bv = doc_item.get("bitacora_versiones")
     ap = doc_item.get("aportes_equipo")
     au = doc_item.get("auditorias_ia")
