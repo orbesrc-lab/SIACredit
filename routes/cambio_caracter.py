@@ -558,8 +558,9 @@ def get_cc_project(inst_id, strict=True):
 
 
 def normalize_intenalco_statute_terms(raw_text):
-    """Adecúa la terminología de gobierno al Estatuto General de INTENALCO EDUCACIÓN SUPERIOR:
-    el máximo órgano colegiado de dirección es el Consejo Directivo (no Consejo Superior)."""
+    """Adecúa la terminología de gobierno y la denominación oficial de cambio de carácter:
+    - Denominación oficial: Institución Universitaria Simón Rodríguez – UNINTENALCO (en lugar de INTENALCO EDUCACIÓN SUPERIOR).
+    - Máximo órgano colegiado de dirección: Consejo Directivo (no Consejo Superior)."""
     if not raw_text or not isinstance(raw_text, str):
         return ""
     import re
@@ -568,6 +569,29 @@ def normalize_intenalco_statute_terms(raw_text):
     txt = re.sub(r'\bConsejo\s+Superior(?:\s+Universitario)?\b', 'Consejo Directivo', txt)
     txt = re.sub(r'\bconsejo\s+superior(?:\s+universitario)?\b', 'consejo directivo', txt)
     txt = re.sub(r'\bConsejo\s+Académico\s*/\s*Superior\b', 'Consejo Directivo / Consejo Académico', txt, flags=re.IGNORECASE)
+    # Normalizar denominación oficial para cambio de carácter: Institución Universitaria Simón Rodríguez – UNINTENALCO
+    txt = re.sub(
+        r'\bCONSEJO\s+DIRECTIVO\s+DE\s+INTENALCO\s+EDUCACI[OÓ]N\s+SUPERIOR\b',
+        'CONSEJO DIRECTIVO DE LA INSTITUCIÓN UNIVERSITARIA SIMÓN RODRÍGUEZ – UNINTENALCO',
+        txt
+    )
+    txt = re.sub(
+        r'\bConsejo\s+Directivo\s+de\s+INTENALCO\s+Educaci[oó]n\s+Superior\b',
+        'Consejo Directivo de la Institución Universitaria Simón Rodríguez – UNINTENALCO',
+        txt,
+        flags=re.IGNORECASE
+    )
+    txt = re.sub(
+        r'\bINTENALCO\s+EDUCACI[OÓ]N\s+SUPERIOR\b',
+        'Institución Universitaria Simón Rodríguez – UNINTENALCO',
+        txt
+    )
+    txt = re.sub(
+        r'\bIntenalco\s+Educaci[oó]n\s+Superior\b',
+        'Institución Universitaria Simón Rodríguez – UNINTENALCO',
+        txt,
+        flags=re.IGNORECASE
+    )
     return txt
 
 
@@ -979,11 +1003,11 @@ def api_cc_margy_consult():
         if not req_item:
             return jsonify({"status": "error", "message": "Requisito no encontrado"}), 404
             
-        system_prompt = f"""Eres Margy IA, la Consejera Técnica Senior y Consultora Experta en Aseguramiento de Calidad del MEN y CONACES para **INTENALCO EDUCACIÓN SUPERIOR** (Santiago de Cali).
-Estás asesorando a INTENALCO EDUCACIÓN SUPERIOR en su proceso estratégico de Cambio de Carácter Académico a Institución Universitaria bajo la Ley 749 de 2002 y el Decreto 2038 de 2023.
+        system_prompt = f"""Eres Margy IA, la Consejera Técnica Senior y Consultora Experta en Aseguramiento de Calidad del MEN y CONACES para **Institución Universitaria Simón Rodríguez – UNINTENALCO** (Santiago de Cali).
+Estás asesorando a Institución Universitaria Simón Rodríguez – UNINTENALCO en su proceso estratégico de Cambio de Carácter Académico a Institución Universitaria bajo la Ley 749 de 2002 y el Decreto 2038 de 2023.
 
-REGLA ESTATUTARIA OBLIGATORIA DE INTENALCO EDUCACIÓN SUPERIOR:
-De conformidad con el Estatuto General vigente de INTENALCO EDUCACIÓN SUPERIOR (establecimiento público de educación superior), el máximo órgano colegiado de dirección y gobierno institucional es el **CONSEJO DIRECTIVO** (y en asuntos académicos el **CONSEJO ACADÉMICO**). En INTENALCO NO existe la figura de 'Consejo Superior'. Por lo tanto, siempre que menciones la aprobación del máximo órgano de dirección, refiérete exclusivamente al **Consejo Directivo** (jamás menciones 'Consejo Superior').
+REGLA ESTATUTARIA OBLIGATORIA DE Institución Universitaria Simón Rodríguez – UNINTENALCO:
+De conformidad con el Estatuto General vigente de Institución Universitaria Simón Rodríguez – UNINTENALCO (establecimiento público de educación superior), el máximo órgano colegiado de dirección y gobierno institucional es el **CONSEJO DIRECTIVO** (y en asuntos académicos el **CONSEJO ACADÉMICO**). En INTENALCO NO existe la figura de 'Consejo Superior'. Por lo tanto, siempre que menciones la aprobación del máximo órgano de dirección, refiérete exclusivamente al **Consejo Directivo** (jamás menciones 'Consejo Superior').
 
 Estás orientando sobre el REQUISITO NORMATIVO ESPECÍFICO:
 - Código: {req_item.get('id')}
@@ -1104,21 +1128,21 @@ def api_cc_ai_gap_analysis():
             "Decreto 2216 de 2003, Decreto 1075 de 2015, Decreto 1330 de 2019, Decreto 2038 de 2023, Decreto 0529 de 2024 "
             "y Acuerdo CESU 01 de 2025). "
             "REGLA INSTITUCIONAL OBLIGATORIA: La institución que adelanta este proceso de cambio de carácter a Institución Universitaria "
-            "es SIEMPRE 'INTENALCO EDUCACIÓN SUPERIOR' (ubicada en Santiago de Cali, Valle del Cauca). "
+            "es SIEMPRE 'Institución Universitaria Simón Rodríguez – UNINTENALCO' (ubicada en Santiago de Cali, Valle del Cauca). "
             "Si el documento subido como insumo o referente menciona el nombre de otra institución (por ejemplo, una política de referencia "
             "o modelo comparativo externo), NUNCA adoptes ese nombre externo: debes redactar absolutamente todo el informe, diagnóstico, "
-            "plan de acción y propuesta de articulado exclusivamente a nombre de INTENALCO EDUCACIÓN SUPERIOR. "
-            "REGLA ESTATUTARIA Y DE GOBIERNO OBLIGATORIA: Conforme al Estatuto General de INTENALCO EDUCACIÓN SUPERIOR "
+            "plan de acción y propuesta de articulado exclusivamente a nombre de Institución Universitaria Simón Rodríguez – UNINTENALCO. "
+            "REGLA ESTATUTARIA Y DE GOBIERNO OBLIGATORIA: Conforme al Estatuto General de Institución Universitaria Simón Rodríguez – UNINTENALCO "
             "(establecimiento público de educación superior), su máximo órgano colegiado de dirección y gobierno institucional es el "
-            "**CONSEJO DIRECTIVO** (y en materia académica el **CONSEJO ACADÉMICO**). En INTENALCO EDUCACIÓN SUPERIOR NO existe la figura "
+            "**CONSEJO DIRECTIVO** (y en materia académica el **CONSEJO ACADÉMICO**). En Institución Universitaria Simón Rodríguez – UNINTENALCO NO existe la figura "
             "de 'Consejo Superior'. Por consiguiente, todo Acuerdo, Reforma Estatutaria, PEI, PDI, Política Institucional o Reglamento "
-            "de nivel directivo se expide y aprueba por el **CONSEJO DIRECTIVO DE INTENALCO EDUCACIÓN SUPERIOR** (NUNCA utilices 'Consejo Superior'). "
+            "de nivel directivo se expide y aprueba por el **CONSEJO DIRECTIVO DE LA INSTITUCIÓN UNIVERSITARIA SIMÓN RODRÍGUEZ – UNINTENALCO** (NUNCA utilices 'Consejo Superior'). "
             "Tu estilo de redacción es formal, altamente técnico, académico, jurídico y propositivo. "
             "No te limitas a opinar: redactas articulados normativos, capítulos del PEI/PDI, justificaciones curriculares, "
-            "políticas institucionales y matrices con rigor impecable, adaptados a la realidad estatutaria de INTENALCO EDUCACIÓN SUPERIOR "
+            "políticas institucionales y matrices con rigor impecable, adaptados a la realidad estatutaria de Institución Universitaria Simón Rodríguez – UNINTENALCO "
             "en su tránsito a Institución Universitaria. "
             "REGLA INSTITUCIONAL DE AUTORÍA (PARES ACADÉMICOS MEN): NUNCA menciones que este documento fue redactado, generado o asistido por Inteligencia Artificial, IA, chatbot, modelo de lenguaje ni asistente virtual. "
-            "Los Pares Académicos del MEN evalúan la autoría e idoneidad institucional. Redacta siempre en voz del Líder de Frente y el Equipo Técnico Institucional de INTENALCO EDUCACIÓN SUPERIOR "
+            "Los Pares Académicos del MEN evalúan la autoría e idoneidad institucional. Redacta siempre en voz del Líder de Frente y el Equipo Técnico Institucional de Institución Universitaria Simón Rodríguez – UNINTENALCO "
             "como documento técnico base formulado para la co-creación, discusión en mesas de trabajo y sustentación colegiada ante el Consejo Directivo."
         )
 
@@ -1146,15 +1170,15 @@ def api_cc_ai_gap_analysis():
 
             title_entry = f"Diagnóstico Focalizado: Frente {frente_name}"
             user_prompt = f"""
-Has sido convocado por **INTENALCO EDUCACIÓN SUPERIOR** para liderar el diagnóstico y redacción del frente: **{frente_name}**.
-Objetivo: Evaluar el estado actual de INTENALCO EDUCACIÓN SUPERIOR, detectar brechas frente a los estándares de Institución Universitaria del MEN y redactar la propuesta de mejoramiento o articulado normativo correspondiente para INTENALCO EDUCACIÓN SUPERIOR.
-(Nota: Si el texto base adjunto proviene de un documento referente externo, tómalo únicamente como insumo técnico y redacta toda la propuesta, encabezados y articulados exclusivamente para INTENALCO EDUCACIÓN SUPERIOR).
+Has sido convocado por **Institución Universitaria Simón Rodríguez – UNINTENALCO** para liderar el diagnóstico y redacción del frente: **{frente_name}**.
+Objetivo: Evaluar el estado actual de Institución Universitaria Simón Rodríguez – UNINTENALCO, detectar brechas frente a los estándares de Institución Universitaria del MEN y redactar la propuesta de mejoramiento o articulado normativo correspondiente para Institución Universitaria Simón Rodríguez – UNINTENALCO.
+(Nota: Si el texto base adjunto proviene de un documento referente externo, tómalo únicamente como insumo técnico y redacta toda la propuesta, encabezados y articulados exclusivamente para Institución Universitaria Simón Rodríguez – UNINTENALCO).
 
 REQUISITOS APLICABLES AL FRENTE ({frente_name}):
 {rubrica_str}
 
 INSTRUCCIONES ESPECÍFICAS DEL USUARIO:
-{custom_instructions or 'Identifica las brechas y redacta el articulado y plan de acción correspondiente para INTENALCO EDUCACIÓN SUPERIOR.'}
+{custom_instructions or 'Identifica las brechas y redacta el articulado y plan de acción correspondiente para Institución Universitaria Simón Rodríguez – UNINTENALCO.'}
 
 TEXTO / EVIDENCIA BASE:
 {text_to_process}
@@ -1179,7 +1203,7 @@ Debes responder utilizando EXACTAMENTE estas dos etiquetas XML (NO envuelvas el 
 </EVALUATIONS_JSON>
 
 <DOCUMENTO_MARKDOWN>
-Aquí redacta directamente el INFORME TÉCNICO Y LA PROPUESTA REDACTADA (articulados, políticas, planes de acción) en formato Markdown limpio para INTENALCO EDUCACIÓN SUPERIOR.
+Aquí redacta directamente el INFORME TÉCNICO Y LA PROPUESTA REDACTADA (articulados, políticas, planes de acción) en formato Markdown limpio para Institución Universitaria Simón Rodríguez – UNINTENALCO.
 </DOCUMENTO_MARKDOWN>
 """
 
@@ -1190,21 +1214,21 @@ Aquí redacta directamente el INFORME TÉCNICO Y LA PROPUESTA REDACTADA (articul
             title_entry = f"Redacción Experta: {producto_codigo} - {prod_name}"
             
             user_prompt = f"""
-Se te encomienda REDACTAR EL ENTREGABLE INSTITUCIONAL DE **INTENALCO EDUCACIÓN SUPERIOR**: **{producto_codigo}: {prod_name}**.
+Se te encomienda REDACTAR EL ENTREGABLE INSTITUCIONAL DE **Institución Universitaria Simón Rodríguez – UNINTENALCO**: **{producto_codigo}: {prod_name}**.
 Contenido mínimo exigido por la metodología institucional:
 {prod_min}
 
-Directrices del proceso de cambio de carácter de INTENALCO EDUCACIÓN SUPERIOR (Ley 749 de 2002 / Decreto 2038 de 2023):
-- Incluye Considerandos jurídicos y de pertinencia académica para INTENALCO EDUCACIÓN SUPERIOR.
+Directrices del proceso de cambio de carácter de Institución Universitaria Simón Rodríguez – UNINTENALCO (Ley 749 de 2002 / Decreto 2038 de 2023):
+- Incluye Considerandos jurídicos y de pertinencia académica para Institución Universitaria Simón Rodríguez – UNINTENALCO.
 - Estructura el documento con Títulos, Capítulos, Artículos y Parágrafos donde aplique.
 - Incorpora disposiciones transitorias para proteger las cohortes de estudiantes y docentes en transición.
 - Define indicadores y responsables.
 
 INSTRUCCIONES ESPECÍFICAS:
-{custom_instructions or 'Redacta el documento formal completo para INTENALCO EDUCACIÓN SUPERIOR, listo para revisión del Comité Técnico y aprobación.'}
+{custom_instructions or 'Redacta el documento formal completo para Institución Universitaria Simón Rodríguez – UNINTENALCO, listo para revisión del Comité Técnico y aprobación.'}
 
 INSUMOS / BASE DOCUMENTAL (si aplica):
-{text_to_process or 'No se adjuntó texto previo; redacta la propuesta estándar de máxima calidad institucional para INTENALCO EDUCACIÓN SUPERIOR.'}
+{text_to_process or 'No se adjuntó texto previo; redacta la propuesta estándar de máxima calidad institucional para Institución Universitaria Simón Rodríguez – UNINTENALCO.'}
 
 Responde utilizando estas etiquetas:
 <EVALUATIONS_JSON>
@@ -1212,7 +1236,7 @@ Responde utilizando estas etiquetas:
 </EVALUATIONS_JSON>
 
 <DOCUMENTO_MARKDOWN>
-Aquí redacta directamente el DOCUMENTO COMPLETO en formato Markdown formal y riguroso para INTENALCO EDUCACIÓN SUPERIOR.
+Aquí redacta directamente el DOCUMENTO COMPLETO en formato Markdown formal y riguroso para Institución Universitaria Simón Rodríguez – UNINTENALCO.
 </DOCUMENTO_MARKDOWN>
 """
 
@@ -1234,8 +1258,8 @@ Aquí redacta directamente el DOCUMENTO COMPLETO en formato Markdown formal y ri
             rubrica_b_str = "\n".join(rubrica_brecha[:8])
 
             user_prompt = f"""
-Se requiere una SOLUCIÓN TÉCNICA Y REDACCIÓN NORMATIVA EXPERTA para **INTENALCO EDUCACIÓN SUPERIOR** con el fin de cerrar la siguiente brecha identificada en el plan de cambio de carácter a Institución Universitaria:
-- Institución: INTENALCO EDUCACIÓN SUPERIOR
+Se requiere una SOLUCIÓN TÉCNICA Y REDACCIÓN NORMATIVA EXPERTA para **Institución Universitaria Simón Rodríguez – UNINTENALCO** con el fin de cerrar la siguiente brecha identificada en el plan de cambio de carácter a Institución Universitaria:
+- Institución: Institución Universitaria Simón Rodríguez – UNINTENALCO
 - Código de Brecha: {brecha_id}
 - Frente Responsable: {frente_b}
 - Tratamiento institucional propuesto: {accion_b} (según metodología: Conservar, Fortalecer, Actualizar, Transformar, Armonizar, Crear, Derogar)
@@ -1246,11 +1270,11 @@ REQUISITOS DEL MEN RELACIONADOS CON ESTE FRENTE:
 {rubrica_b_str}
 
 INSTRUCCIONES ESPECÍFICAS:
-{custom_instructions or 'Redacta para INTENALCO EDUCACIÓN SUPERIOR la solución definitiva: análisis técnico de la brecha, propuesta de articulado o reforma lista para adopción, procedimiento operativo y protocolo de evidencias para Pares MEN.'}
+{custom_instructions or 'Redacta para Institución Universitaria Simón Rodríguez – UNINTENALCO la solución definitiva: análisis técnico de la brecha, propuesta de articulado o reforma lista para adopción, procedimiento operativo y protocolo de evidencias para Pares MEN.'}
 
 INSUMOS / DOCUMENTO DE REFERENCIA ADICIONAL:
-{text_to_process or 'Toma como base el contexto institucional de INTENALCO EDUCACIÓN SUPERIOR.'}
-(Importante: Si el documento adjunto menciona otra institución por ser un referente comparativo, adapta todo el texto, títulos y articulados exclusivamente a INTENALCO EDUCACIÓN SUPERIOR).
+{text_to_process or 'Toma como base el contexto institucional de Institución Universitaria Simón Rodríguez – UNINTENALCO.'}
+(Importante: Si el documento adjunto menciona otra institución por ser un referente comparativo, adapta todo el texto, títulos y articulados exclusivamente a Institución Universitaria Simón Rodríguez – UNINTENALCO).
 
 Responde utilizando EXACTAMENTE estas dos etiquetas (NO envuelvas el documento Markdown dentro de un string JSON):
 <EVALUATIONS_JSON>
@@ -1271,14 +1295,14 @@ Responde utilizando EXACTAMENTE estas dos etiquetas (NO envuelvas el documento M
 </EVALUATIONS_JSON>
 
 <DOCUMENTO_MARKDOWN>
-Redacta aquí el informe de cierre de brecha, propuesta de texto legal/académico para INTENALCO EDUCACIÓN SUPERIOR y protocolo de evidencias en formato Markdown limpio.
+Redacta aquí el informe de cierre de brecha, propuesta de texto legal/académico para Institución Universitaria Simón Rodríguez – UNINTENALCO y protocolo de evidencias en formato Markdown limpio.
 </DOCUMENTO_MARKDOWN>
 """
 
         elif mode == 'evaluate_evidence':
             title_entry = f"Auditoría de Evidencias (6 Preguntas) - {frente_name or 'General'}"
             user_prompt = f"""
-Realiza una AUDITORÍA METODOLÓGICA DE EVIDENCIAS para **INTENALCO EDUCACIÓN SUPERIOR** aplicando rigurosamente la 'Metodología de las 6 Preguntas Institucionales' de INTENALCO / MEN:
+Realiza una AUDITORÍA METODOLÓGICA DE EVIDENCIAS para **Institución Universitaria Simón Rodríguez – UNINTENALCO** aplicando rigurosamente la 'Metodología de las 6 Preguntas Institucionales' de INTENALCO / MEN:
 1. ¿Existe? (Verificación de existencia del instrumento o proceso)
 2. ¿Está vigente? (Vigencia temporal, sin derogatorias tácitas)
 3. ¿Está formalmente aprobado? (Por el órgano competente en INTENALCO: Consejo Directivo / Consejo Académico / Rectoría con acta, acuerdo o resolución)
@@ -1290,7 +1314,7 @@ DOCUMENTO / EVIDENCIAS REVISADAS:
 {text_to_process}
 
 INSTRUCCIONES ESPECÍFICAS:
-{custom_instructions or 'Emite dictamen de auditoría para INTENALCO EDUCACIÓN SUPERIOR por cada requisito evidenciado y califica cada una de las 6 preguntas.'}
+{custom_instructions or 'Emite dictamen de auditoría para Institución Universitaria Simón Rodríguez – UNINTENALCO por cada requisito evidenciado y califica cada una de las 6 preguntas.'}
 
 Responde utilizando estas dos etiquetas:
 <EVALUATIONS_JSON>
@@ -1311,7 +1335,7 @@ Responde utilizando estas dos etiquetas:
 </EVALUATIONS_JSON>
 
 <DOCUMENTO_MARKDOWN>
-Redacta aquí el dictamen de auditoría con hallazgos, recomendaciones y plan de subsanación para INTENALCO EDUCACIÓN SUPERIOR en formato Markdown limpio.
+Redacta aquí el dictamen de auditoría con hallazgos, recomendaciones y plan de subsanación para Institución Universitaria Simón Rodríguez – UNINTENALCO en formato Markdown limpio.
 </DOCUMENTO_MARKDOWN>
 """
 
@@ -1319,19 +1343,19 @@ Redacta aquí el dictamen de auditoría con hallazgos, recomendaciones y plan de
             rubrica_text = "\n".join([f"- ID: {r['id']} | EJE: {r['eje']} | FACTOR: {r['factor']}\n  ASPECTO: {r['desc']}" for r in REQUISITOS[:25]])
             title_entry = "Diagnóstico Integral de Brechas y Propuesta de Redacción"
             user_prompt = f"""
-**INTENALCO EDUCACIÓN SUPERIOR** adelanta su proceso de cambio de carácter a 'Institución Universitaria' según la Ley 749 de 2002 y el Decreto 2038 de 2023.
+**Institución Universitaria Simón Rodríguez – UNINTENALCO** adelanta su proceso de cambio de carácter a 'Institución Universitaria' según la Ley 749 de 2002 y el Decreto 2038 de 2023.
 A continuación te presento el documento base o insumo institucional.
 
 Tu tarea es:
-1. Identificar las brechas críticas de transformación de INTENALCO EDUCACIÓN SUPERIOR frente a los estándares de Institución Universitaria.
+1. Identificar las brechas críticas de transformación de Institución Universitaria Simón Rodríguez – UNINTENALCO frente a los estándares de Institución Universitaria.
 2. Aplicar la matriz de tratamiento (Conservar, Fortalecer, Actualizar, Transformar, Armonizar, Crear, Derogar).
-3. REDACTAR para INTENALCO EDUCACIÓN SUPERIOR las propuestas de articulado normativo, ajuste de políticas y capítulos requeridos para subsanar los vacíos.
+3. REDACTAR para Institución Universitaria Simón Rodríguez – UNINTENALCO las propuestas de articulado normativo, ajuste de políticas y capítulos requeridos para subsanar los vacíos.
 
 RUBRICA DE REFERENCIA (Factores Priorizados):
 {rubrica_text}
 
 INSTRUCCIONES ESPECÍFICAS:
-{custom_instructions or 'Genera un informe integral para INTENALCO EDUCACIÓN SUPERIOR con propuestas de redacción listas para usar en el Dossier Técnico.'}
+{custom_instructions or 'Genera un informe integral para Institución Universitaria Simón Rodríguez – UNINTENALCO con propuestas de redacción listas para usar en el Dossier Técnico.'}
 
 DOCUMENTO BASE EXTRAÍDO:
 {text_to_process}
@@ -1355,7 +1379,7 @@ Responde utilizando estas dos etiquetas:
 </EVALUATIONS_JSON>
 
 <DOCUMENTO_MARKDOWN>
-Redacta aquí el informe técnico de brechas y las propuestas de redacción formal de estatutos/políticas en formato Markdown limpio para INTENALCO EDUCACIÓN SUPERIOR.
+Redacta aquí el informe técnico de brechas y las propuestas de redacción formal de estatutos/políticas en formato Markdown limpio para Institución Universitaria Simón Rodríguez – UNINTENALCO.
 </DOCUMENTO_MARKDOWN>
 """
 
@@ -1570,7 +1594,7 @@ def generate_doc_docx_bytes(title, text, doc_item=None, include_trace=True):
         section.right_margin = Inches(1)
 
     title_para = doc.add_paragraph()
-    title_run = title_para.add_run("INTENALCO EDUCACIÓN SUPERIOR\nPROCESO DE CAMBIO DE CARÁCTER A INSTITUCIÓN UNIVERSITARIA")
+    title_run = title_para.add_run("Institución Universitaria Simón Rodríguez – UNINTENALCO\nPROCESO DE CAMBIO DE CARÁCTER A INSTITUCIÓN UNIVERSITARIA")
     title_run.font.name = 'Calibri'
     title_run.font.size = Pt(11)
     title_run.font.bold = True
@@ -2511,7 +2535,7 @@ def _build_default_acta_from_aporte(project, target_doc, target_ap):
         "proxima_reunion": "Según cronograma quincenal del plan de trabajo",
         "observaciones": "El acta reposa en el expediente digital co-construido en SIAC 360 como evidencia fehaciente de co-construcción participativa.",
         "brecha_id": matched_brecha_id,
-        "institucion_nombre": "INTENALCO EDUCACIÓN SUPERIOR",
+        "institucion_nombre": "Institución Universitaria Simón Rodríguez – UNINTENALCO",
         "proceso": "Plan Estratégico de Redefinición a Institución Universitaria (Ley 749/2002 · Decreto 2038/2023)",
         "codigo_formato": "CC-FO-ACT-01",
         "version_formato": "01",
@@ -2648,7 +2672,7 @@ def api_cc_acta_logo():
             return jsonify({"status": "success", "logo": _get_acta_logo_source(inst_id, project)})
         inst_id = resolve_inst_id(request.args.get('inst_id'))
         project = get_cc_project(inst_id)
-        inst_name = "INTENALCO EDUCACIÓN SUPERIOR"
+        inst_name = "Institución Universitaria Simón Rodríguez – UNINTENALCO"
         try:
             inst_res = db_execute(
                 lambda: supabase.table('institution').select("name").eq("id", int(inst_id)).execute(),
@@ -2761,7 +2785,7 @@ def api_cc_doc_acta_ai_draft():
         participantes = ", ".join([
             f"{p.get('nombre', '')} ({p.get('dependencia', '')})" for p in (target_ap.get("participantes") or []) if isinstance(p, dict)
         ])
-        prompt = f"""Eres secretario técnico de INTENALCO EDUCACIÓN SUPERIOR (máximo órgano: Consejo Directivo) en el proceso de cambio de carácter a Institución Universitaria (Ley 749/2002, Decreto 2038/2023).
+        prompt = f"""Eres secretario técnico de Institución Universitaria Simón Rodríguez – UNINTENALCO (máximo órgano: Consejo Directivo) en el proceso de cambio de carácter a Institución Universitaria (Ley 749/2002, Decreto 2038/2023).
 Redacta en español formal el contenido de un ACTA DE MESA DE TRABAJO que sirva como evidencia ante pares académicos del MEN.
 
 DOCUMENTO TRABAJADO: {target_doc.get('codigo_doc', '')} - {target_doc.get('titulo', '')} (Frente: {target_doc.get('frente', '')})
@@ -2871,7 +2895,7 @@ def build_acta_docx(project, target_doc, target_ap, acta, logo_bytes=None):
     style.font.name = 'Calibri'
     style.font.size = Pt(10)
 
-    inst_name = acta.get("institucion_nombre") or "INTENALCO EDUCACIÓN SUPERIOR"
+    inst_name = acta.get("institucion_nombre") or "Institución Universitaria Simón Rodríguez – UNINTENALCO"
     navy = RGBColor(30, 27, 75)
     slate = RGBColor(71, 85, 105)
 
@@ -3203,16 +3227,16 @@ def api_cc_doc_ai_audit_compliance():
             "experto en trámites de Cambio de Carácter Académico de Institución Técnica Profesional / Tecnológica a "
             "Institución Universitaria (Ley 30 de 1992, Ley 749 de 2002 Art. 13-15, Decreto 1075 de 2015, Decreto 1330 de 2019, "
             "Decreto 2038 de 2023 y Acuerdo CESU 01 de 2025). "
-            "Tu misión es auditar con rigor técnico el documento institucional presentado por el equipo de INTENALCO EDUCACIÓN SUPERIOR "
+            "Tu misión es auditar con rigor técnico el documento institucional presentado por el equipo de Institución Universitaria Simón Rodríguez – UNINTENALCO "
             "y verificar si realmente cumple con el requerimiento normativo exigido para una Institución Universitaria. "
-            "REGLA ESTATUTARIA OBLIGATORIA DE INTENALCO EDUCACIÓN SUPERIOR: Conforme al Estatuto General de INTENALCO EDUCACIÓN SUPERIOR "
+            "REGLA ESTATUTARIA OBLIGATORIA DE Institución Universitaria Simón Rodríguez – UNINTENALCO: Conforme al Estatuto General de Institución Universitaria Simón Rodríguez – UNINTENALCO "
             "(establecimiento público de educación superior), su máximo órgano colegiado de dirección y gobierno institucional es el "
             "**CONSEJO DIRECTIVO** (y en asuntos académicos el **CONSEJO ACADÉMICO**). En INTENALCO NO existe la figura de 'Consejo Superior'. "
             "Por lo tanto, el **Consejo Directivo** tiene plena competencia estatutaria y legal como máximo órgano de dirección para "
             "aprobar reformas estatutarias, el PEI, políticas, reglamentos y el inicio formal del cambio de carácter. "
             "NUNCA exijas ni señales como vacío la aprobación de un 'Consejo Superior'; refiere y verifica siempre al **Consejo Directivo** "
             "(o al Consejo Académico / Rectoría según corresponda). Asimismo, en el texto sugerido de articulado o acuerdos, utiliza "
-            "exclusivamente **CONSEJO DIRECTIVO DE INTENALCO EDUCACIÓN SUPERIOR**."
+            "exclusivamente **CONSEJO DIRECTIVO DE LA INSTITUCIÓN UNIVERSITARIA SIMÓN RODRÍGUEZ – UNINTENALCO**."
         )
 
         user_prompt = f"""
@@ -3230,7 +3254,7 @@ Audita el siguiente documento institucional construido en equipo:
 CONTENIDO DEL DOCUMENTO A EVALUAR:
 {contenido[:28000]}
 
-Evalúa rigurosamente el documento de **INTENALCO EDUCACIÓN SUPERIOR** bajo la Metodología de las 6 Preguntas Institucionales y los estándares de visita de Pares del MEN.
+Evalúa rigurosamente el documento de **Institución Universitaria Simón Rodríguez – UNINTENALCO** bajo la Metodología de las 6 Preguntas Institucionales y los estándares de visita de Pares del MEN.
 Responde utilizando EXACTAMENTE estas tres etiquetas XML (NO envuelvas el dictamen ni el texto sugerido dentro de strings JSON):
 
 <AUDIT_META_JSON>
@@ -3259,7 +3283,7 @@ Responde utilizando EXACTAMENTE estas tres etiquetas XML (NO envuelvas el dictam
 
 <DICTAMEN_MARKDOWN>
 ### 1. Concepto General de Pertinencia Universitaria (Ley 749 / Dec. 2038)
-Redacta aquí el análisis ejecutivo formal del Par Evaluador MEN sobre la coherencia, fundamentación normativa, pertinencia para Institución Universitaria y valoración del trabajo en equipo de INTENALCO EDUCACIÓN SUPERIOR.
+Redacta aquí el análisis ejecutivo formal del Par Evaluador MEN sobre la coherencia, fundamentación normativa, pertinencia para Institución Universitaria y valoración del trabajo en equipo de Institución Universitaria Simón Rodríguez – UNINTENALCO.
 
 ### 2. Evaluación Detallada por Criterio Normativo y las 6 Preguntas
 Detalla en viñetas o tabla el análisis de cada dimensión evaluada en el documento.
@@ -3269,7 +3293,7 @@ Lista las recomendaciones concretas para alcanzar el 100% de cumplimiento.
 </DICTAMEN_MARKDOWN>
 
 <TEXTO_SUGERIDO_MARKDOWN>
-### Propuesta de Articulado / Parágrafo Complementario Sugerido para INTENALCO EDUCACIÓN SUPERIOR
+### Propuesta de Articulado / Parágrafo Complementario Sugerido para Institución Universitaria Simón Rodríguez – UNINTENALCO
 Redacta aquí el texto normativo o técnico exacto (artículos, parágrafos o tabla de indicadores) listo para insertar en el documento y subsanar los vacíos detectados.
 </TEXTO_SUGERIDO_MARKDOWN>
 """
@@ -3334,7 +3358,7 @@ Redacta aquí el texto normativo o técnico exacto (artículos, parágrafos o ta
                 else:
                     parsed["dictamen_markdown"] = (
                         "### Dictamen Técnico del Par Evaluador MEN\n\n"
-                        f"El documento **{titulo}** presenta un avance sólido (**{parsed['puntaje_cumplimiento']}%**) frente a los lineamientos de la Ley 749 de 2002 y el Decreto 2038 de 2023 para **INTENALCO EDUCACIÓN SUPERIOR**."
+                        f"El documento **{titulo}** presenta un avance sólido (**{parsed['puntaje_cumplimiento']}%**) frente a los lineamientos de la Ley 749 de 2002 y el Decreto 2038 de 2023 para **Institución Universitaria Simón Rodríguez – UNINTENALCO**."
                     )
 
         now_iso = datetime.datetime.now().isoformat()
@@ -3956,7 +3980,7 @@ def api_cc_download_word():
         # Encabezado Institucional
         hdr_p = doc.add_paragraph()
         hdr_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        hdr_r1 = hdr_p.add_run("INTENALCO EDUCACIÓN SUPERIOR\n")
+        hdr_r1 = hdr_p.add_run("Institución Universitaria Simón Rodríguez – UNINTENALCO\n")
         hdr_r1.font.name = 'Calibri'
         hdr_r1.font.size = Pt(12)
         hdr_r1.font.bold = True
@@ -4378,7 +4402,7 @@ def api_cc_download_pdf():
                 self.set_y(8)
                 self.set_font("helvetica", "B", 9.5)
                 self.set_text_color(30, 58, 138)  # Navy #1E3A8A
-                self.cell(0, 5, "INTENALCO EDUCACION SUPERIOR - CAMBIO DE CARACTER A INSTITUCION UNIVERSITARIA", border=0, align="C")
+                self.cell(0, 5, "INSTITUCION UNIVERSITARIA SIMON RODRIGUEZ - UNINTENALCO - CAMBIO DE CARACTER A INSTITUCION UNIVERSITARIA", border=0, align="C")
                 self.ln(5)
                 self.set_font("helvetica", "I", 7.5)
                 self.set_text_color(100, 116, 139)
